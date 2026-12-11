@@ -1,7 +1,7 @@
 //! `cargo acyclic`: modules and items do not depend on each other in a cycle, no module calls its ancestors' free
 //! functions, and modules use only the layers before their own.
 //!
-//! The edges come from rust-analyzer's [SCIP](https://github.com/sourcegraph/scip) index of each published crate's
+//! The edges come from rust-analyzer's [SCIP](https://github.com/sourcegraph/scip) index of each crate's
 //! library, or its binary if it has none, with every feature and without tests. A module uses what its items name,
 //! function bodies included; an item uses what its signatures and fields name, so that a type and a function it
 //! returns may call each other. A method, field or variant counts as its type. A module may use its ancestors' types,

@@ -1,7 +1,7 @@
 [package]
 name = "cargo-acyclic"
 description = "Checks that the modules of a Rust workspace have no cycles. It also checks that no function calls up to a parent module and that modules use their layers in order."
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 # The oldest rust-analyzer whose index tests/shop.rs passes with.
 rust-version = "1.93"

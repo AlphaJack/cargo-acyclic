@@ -125,7 +125,7 @@ impl Found {
             .iter()
             .enumerate()
             .filter(|(i, _)| !self.allowed.contains(i))
-            .map(|(_, a)| format!("  {} ({})", a.cycle.join(", "), a.why))
+            .map(|(_, a)| format!("  {} ({})", a.cycle.join(", "), a.reason))
             .collect();
         if !stale.is_empty() {
             self.failures.push(format!(

@@ -3,8 +3,8 @@
 //!
 //! ```toml
 //! [workspace.metadata.acyclic]
-//! # Item cycles allowed, each exactly, with why. Each must still be a cycle.
-//! allow = [{ cycle = ["shop::Order", "shop::Line"], why = "an order holds lines, which name their order" }]
+//! # Item cycles allowed, each exactly, with the reason. Each must still be a cycle.
+//! allow = [{ cycle = ["shop::Order", "shop::Line"], reason = "an order holds lines, which name their order" }]
 //! # Modules in order: each may use those before it, never one after it. An entry is a module, or a list of modules
 //! # on the same layer. A module below a listed one is on its layer; one not listed is on none.
 //! layers = ["shop::money", "shop::catalog", ["shop::cart", "shop::checkout"]]
@@ -26,7 +26,7 @@ pub(crate) struct Config {
 pub(crate) struct Allowed {
     /// Its items, in any order: `shop::Order`.
     pub(crate) cycle: Vec<String>,
-    pub(crate) why: String,
+    pub(crate) reason: String,
 }
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -61,7 +61,7 @@ mod tests {
     #[test]
     fn a_layer_is_a_module_or_a_list() {
         let table = serde_json::json!({
-            "allow": [{ "cycle": ["shop::Order", "shop::Line"], "why": "lines name their order" }],
+            "allow": [{ "cycle": ["shop::Order", "shop::Line"], "reason": "lines name their order" }],
             "layers": ["shop::money", ["shop::cart", "shop::checkout"]],
         });
         let config = Config::deserialize(&table).unwrap();

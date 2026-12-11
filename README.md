@@ -41,8 +41,8 @@ Put the settings in the root `Cargo.toml` of the workspace. A crate without a wo
 
 ```toml
 [workspace.metadata.acyclic]
-# Item cycles to allow. Each entry names the exact cycle and why it is there.
-allow = [{ cycle = ["shop::Order", "shop::Line"], why = "an order holds lines that name their order" }]
+# Item cycles to allow. Each entry names the exact cycle and the reason it is there.
+allow = [{ cycle = ["shop::Order", "shop::Line"], reason = "an order holds lines that name their order" }]
 # Modules in order. Each module may use the modules before it and never one after it.
 # An entry is a module or a list of modules on the same layer.
 layers = ["shop::money", "shop::catalog", ["shop::cart", "shop::checkout"]]

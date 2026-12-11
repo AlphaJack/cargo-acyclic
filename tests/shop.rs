@@ -1,6 +1,6 @@
 //! `cargo acyclic` on `tests/shop`, a crate with a cycle, uses of later layers, and settings left from what is gone, and
-//! `seed`, an unpublished crate with a cycle. Of its item cycles only the one through a trait's signature counts: a
-//! recursive type and states that return each other are not, and an allowed call up is not either.
+//! `seed`, an unpublished crate with a cycle. Of its item cycles only those through a trait's signature or a reference
+//! count: a recursive type and states that return each other do not, and an allowed call up does not either.
 
 use std::process::Command;
 
@@ -24,6 +24,9 @@ fn a_shop_with_every_problem() {
   shop::money -> shop::cart (src/money.rs:2, 1 use)
 
 items that depend on each other:
+  shop::cart::Cart -> shop::cart::Line (src/cart.rs:5, 1 use)
+  shop::cart::Line -> shop::cart::Cart (src/cart.rs:9, 1 use)
+
   shop::checkout::Pricing -> shop::checkout::Quote (src/checkout.rs:7, 1 use)
   shop::checkout::Quote -> shop::checkout::Pricing (src/checkout.rs:11, 1 use)
 

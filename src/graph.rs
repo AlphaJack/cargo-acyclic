@@ -73,9 +73,9 @@ pub(crate) struct Graphs {
     /// Uses in fields and signatures, but not those of a type's own inherent methods: those are code that makes or
     /// takes another type, as `DraftOrder::place` returns a `PlacedOrder`.
     pub(crate) items: Graph,
-    /// The item uses that a signature makes, of a trait's method or a free function. A cycle without one is a recursive
-    /// type.
-    pub(crate) signatures: BTreeSet<(String, String)>,
+    /// The item uses that own nothing: a signature's, of a trait's method or a free function, or a pointer's. A cycle
+    /// without one is a recursive type.
+    pub(crate) links: BTreeSet<(String, String)>,
     pub(crate) upcalls: BTreeSet<Upcall>,
 }
 
@@ -107,7 +107,7 @@ pub(crate) fn graphs(name: &str, documents: &[Document]) -> Graphs {
         modules: Graph::new(),
         uses: Graph::new(),
         items: Graph::new(),
-        signatures: BTreeSet::new(),
+        links: BTreeSet::new(),
         upcalls: BTreeSet::new(),
     };
     for Document { path, occurrences } in documents {
@@ -146,8 +146,8 @@ pub(crate) fn graphs(name: &str, documents: &[Document]) -> Graphs {
             }
             if used.place != Place::Body && !within.symbol.is_inherent_method() {
                 let (from, to) = (format!("{name}::{from}"), format!("{name}::{to}"));
-                if used.place == Place::Signature {
-                    graphs.signatures.insert((from.clone(), to.clone()));
+                if matches!(used.place, Place::Signature | Place::Pointer) {
+                    graphs.links.insert((from.clone(), to.clone()));
                 }
                 add(&mut graphs.items, from, to, at);
             }

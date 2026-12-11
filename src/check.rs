@@ -71,10 +71,10 @@ struct Found {
 impl Found {
     /// A crate's cycles but recursive types, and its calls up, but the allowed ones.
     fn add(&mut self, graphs: Graphs, allow: &[Allowed]) {
-        let Graphs { modules: module_graph, uses, items, signatures, mut upcalls } = graphs;
+        let Graphs { modules: module_graph, uses, items, links, mut upcalls } = graphs;
         for (modules, graph) in [(true, &module_graph), (false, &items)] {
             for cycle in cycles(graph) {
-                if !modules && !edges_within(graph, &cycle).iter().any(|e| signatures.contains(e)) {
+                if !modules && !edges_within(graph, &cycle).iter().any(|e| links.contains(e)) {
                     continue;
                 }
                 let exact = |(_, a): &(usize, &Allowed)| {
@@ -252,14 +252,7 @@ fn local(root: &Path, krate: &Crate, documents: Vec<Document<String>>) -> Result
             let symbol = Symbol::parse(&text)
                 .with_context(|| format!("{path}: a symbol that SCIP's grammar does not allow: {text}"))?;
             let Occurrence { range, definition, enclosing, .. } = o;
-            own.push(Occurrence {
-                range,
-                symbol,
-                definition,
-                enclosing,
-                place: Place::Outside,
-                foreign: false,
-            });
+            own.push(Occurrence { range, symbol, definition, enclosing, place: Place::Outside, foreign: false });
         }
         mark(&mut own, &edge::source(&root.join(&path))?).with_context(|| format!("cannot parse {path}"))?;
         parsed.push(Document { path, occurrences: own });

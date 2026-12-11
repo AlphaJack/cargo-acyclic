@@ -17,6 +17,7 @@ use crate::{
     scip::{Document, Occurrence, Place, documents},
     source::mark,
     symbol::Symbol,
+    tree,
 };
 
 /// rust-analyzer's settings: those of `rust-analyzer.*` in an editor.
@@ -30,24 +31,16 @@ pub(crate) enum Mode<'a> {
     Mermaid(&'a [&'a str]),
 }
 
-/// A crate of the workspace: its library, or its binary if it has none.
+/// A target of a package of the workspace, checked as a crate of its own.
 struct Crate {
     /// In SCIP's symbols: `cargo-apy`.
     package: String,
-    /// The target's, in paths: `cargo_apy`.
+    /// In paths: `cargo_apy` for the package's library, `cargo_apy_bin_tool` for its binary `tool`.
     name: String,
-    /// The target's folder, from the workspace's: `runtime/src/`.
-    dir: String,
-    /// The package's other targets' roots, from the workspace's folder: `src/main.rs`.
-    others: Vec<String>,
-}
-
-impl Crate {
-    /// Whether `path` is a source of the target, not of another one next to it.
-    fn owns(&self, path: &str) -> bool {
-        let source = path.strip_prefix(&self.dir);
-        source.is_some_and(|s| !s.starts_with("bin/")) && !self.others.iter().any(|o| o == path)
-    }
+    /// The target's root, from the workspace's folder: `runtime/src/lib.rs`.
+    root: String,
+    /// The root and the files its `mod` declarations load.
+    files: BTreeSet<String>,
 }
 
 /// What the check finds across the crates.
@@ -155,23 +148,37 @@ pub(crate) fn check(mode: &Mode<'_>) -> Result<bool> {
     let mut sources: Vec<Vec<Document<String>>> = crates.iter().map(|_| Vec::new()).collect();
     let mut others = Vec::new();
     for document in documents(&index) {
-        match crates.iter().position(|k| k.owns(&document.path)) {
-            Some(k) => sources[k].push(document),
-            None => others.push(document.path),
+        let owners: Vec<usize> = (0..crates.len()).filter(|&k| crates[k].files.contains(&document.path)).collect();
+        if owners.is_empty() {
+            others.push(document.path);
+            continue;
+        }
+        // A file that two targets load, such as one shared through `#[path]`, is a source of each.
+        for &k in &owners {
+            sources[k].push(document.clone());
         }
     }
     if let Some((krate, _)) = crates.iter().zip(&sources).find(|(_, s)| s.is_empty()) {
         let count = others.len();
         others.truncate(3);
         bail!(
-            "rust-analyzer indexes no file of {} in {}; it indexes {count} other files such as {others:?}",
+            "rust-analyzer indexes no file of {} from {}; it indexes {count} other files such as {others:?}",
             krate.package,
-            krate.dir
+            krate.root
         );
     }
+    let defined: Vec<BTreeSet<&str>> = sources.iter().map(|s| definitions(s)).collect();
     let mut found = Found::default();
-    for (krate, documents) in crates.iter().zip(sources) {
-        found.add(graphs(&krate.name, &local(&root, krate, documents)?), &config.allow);
+    for (k, krate) in crates.iter().enumerate() {
+        // The package's other targets share its symbols: what only they define is theirs, as a dependency's is.
+        let siblings = (0..crates.len()).filter(|&j| j != k && crates[j].package == krate.package);
+        let elsewhere: BTreeSet<String> = siblings
+            .flat_map(|j| defined[j].iter().copied())
+            .filter(|s| !defined[k].contains(s))
+            .map(str::to_owned)
+            .collect();
+        let documents = local(&root, krate, sources[k].clone(), &elsewhere)?;
+        found.add(graphs(&krate.name, &documents), &config.allow);
     }
     found.settle(&config);
     let clean = found.failures.is_empty();
@@ -211,8 +218,15 @@ fn edges_within(graph: &Graph, component: &[String]) -> Vec<(String, String)> {
     edges.map(|(from, to)| (from.clone(), to.clone())).collect()
 }
 
-/// The workspace's packages, each with its library, or else its binary named as the package, or else its
-/// first binary.
+/// The symbols that `documents` define.
+fn definitions(documents: &[Document<String>]) -> BTreeSet<&str> {
+    let occurrences = documents.iter().flat_map(|d| &d.occurrences);
+    occurrences.filter(|o| o.definition).map(|o| o.symbol.as_str()).collect()
+}
+
+/// Every target of the workspace's packages. The package's library, or else its binary named as the package, or
+/// else its first binary, is named as the target; every other target as that one, its kind and its name:
+/// `shop_bin_till`, `shop_test_checkout`, `shop_build`.
 fn crates(metadata: &Metadata) -> Vec<Crate> {
     // SCIP paths use `/` on every system.
     let relative = |path: &cargo_metadata::camino::Utf8Path| {
@@ -222,25 +236,40 @@ fn crates(metadata: &Metadata) -> Vec<Crate> {
     let library =
         |t: &&Target| t.kind.iter().any(|k| matches!(k, TargetKind::Lib | TargetKind::RLib | TargetKind::ProcMacro));
     let binary = |t: &&Target| t.kind.contains(&TargetKind::Bin);
+    let snake = |name: &str| name.replace('-', "_");
     let mut crates = Vec::new();
     for package in metadata.workspace_packages() {
         let targets = || package.targets.iter();
         let named = || targets().filter(binary).find(|t| t.name == package.name.as_str());
-        let Some(target) = targets().find(library).or_else(named).or_else(|| targets().find(binary)) else {
-            continue;
-        };
-        crates.push(Crate {
-            package: package.name.to_string(),
-            name: target.name.replace('-', "_"),
-            dir: target.src_path.parent().map_or_else(String::new, |d| format!("{}/", relative(d))),
-            others: targets().filter(|t| t.src_path != target.src_path).map(|t| relative(&t.src_path)).collect(),
-        });
+        let main = targets().find(library).or_else(named).or_else(|| targets().find(binary));
+        let first = main.map_or_else(|| snake(&package.name), |t| snake(&t.name));
+        let main = main.map(|t| &t.src_path);
+        // The main target first, then the others in the order of the manifest.
+        let ordered =
+            targets().filter(|t| Some(&t.src_path) == main).chain(targets().filter(|t| Some(&t.src_path) != main));
+        for target in ordered {
+            let name = match target.kind.first() {
+                _ if Some(&target.src_path) == main => first.clone(),
+                Some(TargetKind::CustomBuild) => format!("{first}_build"),
+                Some(kind) => format!("{first}_{}_{}", snake(&kind.to_string()), snake(&target.name)),
+                None => continue,
+            };
+            let root = relative(&target.src_path);
+            let files = tree::files(&root, |file| edge::source(&metadata.workspace_root.as_std_path().join(file)).ok());
+            crates.push(Crate { package: package.name.to_string(), name, root, files });
+        }
     }
     crates
 }
 
-/// A crate's files with only its own symbols, parsed, and what the source text tells.
-fn local(root: &Path, krate: &Crate, documents: Vec<Document<String>>) -> Result<Vec<Document>> {
+/// A crate's files with only its own symbols, parsed, and what the source text tells. A symbol in `elsewhere` is
+/// another target's.
+fn local(
+    root: &Path,
+    krate: &Crate,
+    documents: Vec<Document<String>>,
+    elsewhere: &BTreeSet<String>,
+) -> Result<Vec<Document>> {
     // `rust-analyzer cargo cargo-apy 0.1.0 spec/schema/Schema#`.
     let prefix = format!("rust-analyzer cargo {} ", krate.package);
     let local = |symbol: &str| Some(symbol.strip_prefix(&prefix)?.split_once(' ')?.1.to_owned());
@@ -248,6 +277,9 @@ fn local(root: &Path, krate: &Crate, documents: Vec<Document<String>>) -> Result
     for Document { path, occurrences } in documents {
         let mut own = Vec::new();
         for o in occurrences {
+            if elsewhere.contains(&o.symbol) {
+                continue;
+            }
             let Some(text) = local(&o.symbol) else { continue };
             let symbol = Symbol::parse(&text)
                 .with_context(|| format!("{path}: a symbol that SCIP's grammar does not allow: {text}"))?;

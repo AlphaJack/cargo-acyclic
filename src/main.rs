@@ -1,8 +1,8 @@
 //! `cargo acyclic`: modules and items do not depend on each other in a cycle, no module calls its ancestors' free
 //! functions, and modules use only the layers before their own.
 //!
-//! The edges come from rust-analyzer's [SCIP](https://github.com/sourcegraph/scip) index of each crate's
-//! library, or its binary if it has none, with every feature and without tests. A module uses what its items name,
+//! The edges come from rust-analyzer's [SCIP](https://github.com/sourcegraph/scip) index of every target
+//! of each crate, with every feature and without `cfg(test)`. A module uses what its items name,
 //! function bodies included; an item uses what its signatures and fields name, so that a type and a function it
 //! returns may call each other. A method, field or variant counts as its type. A module may use its ancestors' types,
 //! but not call their free functions: a helper that a parent and its children share goes in a module of its own.
@@ -21,6 +21,7 @@ mod mermaid;
 mod scip;
 mod source;
 mod symbol;
+mod tree;
 
 use std::process::ExitCode;
 

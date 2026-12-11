@@ -27,6 +27,9 @@ items that depend on each other:
   shop::cart::Cart -> shop::cart::Line (src/cart.rs:5, 1 use)
   shop::cart::Line -> shop::cart::Cart (src/cart.rs:9, 1 use)
 
+  shop::checkout::Coupon -> shop::checkout::Discount (src/checkout.rs:18, 1 use)
+  shop::checkout::Discount -> shop::checkout::Coupon (src/checkout.rs:15, 1 use)
+
   shop::checkout::Pricing -> shop::checkout::Quote (src/checkout.rs:7, 1 use)
   shop::checkout::Quote -> shop::checkout::Pricing (src/checkout.rs:11, 1 use)
 

@@ -14,7 +14,7 @@ use crate::{
     graph::{Graph, Graphs, cycles, graphs, shortest_cycle},
     layers::{unknown, violations},
     mermaid::{Problems, flowchart},
-    scip::{Document, Occurrence, documents},
+    scip::{Document, Occurrence, Place, documents},
     source::mark,
     symbol::Symbol,
 };
@@ -137,7 +137,8 @@ impl Found {
                 Allowed::CallsUp(a) => calls.push(format!("  {} ({})", a.calls_up_to, a.reason)),
             }
         }
-        for (what, stale) in [("cycles that are no longer cycles", cycles), ("calls up that no function makes", calls)] {
+        for (what, stale) in [("cycles that are no longer cycles", cycles), ("calls up that no function makes", calls)]
+        {
             if !stale.is_empty() {
                 let stale = stale.join("\n");
                 self.failures.push(format!("allowed {what}; remove them from the acyclic settings:\n{stale}"));
@@ -256,8 +257,7 @@ fn local(root: &Path, krate: &Crate, documents: Vec<Document<String>>) -> Result
                 symbol,
                 definition,
                 enclosing,
-                in_body: false,
-                in_signature: false,
+                place: Place::Outside,
                 foreign: false,
             });
         }

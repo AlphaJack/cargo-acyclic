@@ -8,7 +8,7 @@ use syn::{
     visit::{self, Visit},
 };
 
-use super::scip::{Occurrence, Range, contains};
+use super::scip::{Occurrence, Place, Range, contains};
 
 /// Marks what function bodies and signatures name and what `extern` blocks declare. rust-analyzer may index two declarations of the
 /// same C function as one item at the crate's root, which would look like a call up to it.
@@ -17,8 +17,14 @@ pub(crate) fn mark(occurrences: &mut [Occurrence], source: &str) -> Result<()> {
         Blocks { lines: source.lines().collect(), bodies: Vec::new(), signatures: Vec::new(), foreign: Vec::new() };
     blocks.visit_file(&syn::parse_file(source)?);
     for o in occurrences {
-        o.in_body = blocks.bodies.iter().any(|b| contains(*b, o.range));
-        o.in_signature = blocks.signatures.iter().any(|s| contains(*s, o.range));
+        let within = |ranges: &[Range]| ranges.iter().any(|r| contains(*r, o.range));
+        o.place = if within(&blocks.bodies) {
+            Place::Body
+        } else if within(&blocks.signatures) {
+            Place::Signature
+        } else {
+            Place::Outside
+        };
         o.foreign = o.definition && blocks.foreign.iter().any(|b| contains(*b, o.range));
     }
     Ok(())
@@ -93,7 +99,7 @@ mod tests {
         let (line, column) = (line as u64, column as u64);
         let range = [line, column, line, column + word.len() as u64];
         let symbol = Symbol::parse("item().").unwrap();
-        Occurrence { range, symbol, definition, enclosing: None, in_body: false, in_signature: false, foreign: false }
+        Occurrence { range, symbol, definition, enclosing: None, place: Place::Outside, foreign: false }
     }
 
     #[test]
@@ -102,8 +108,8 @@ mod tests {
         let mut occurrences =
             vec![at(source, 0, "first", true), at(source, 0, "Order", false), at(source, 1, "Order", false)];
         mark(&mut occurrences, source).unwrap();
-        let in_body: Vec<bool> = occurrences.iter().map(|o| o.in_body).collect();
-        assert_eq!(in_body, [false, false, true]);
+        let places: Vec<Place> = occurrences.iter().map(|o| o.place).collect();
+        assert_eq!(places, [Place::Signature, Place::Signature, Place::Body]);
     }
 
     #[test]
@@ -112,8 +118,8 @@ mod tests {
         let mut occurrences =
             vec![at(source, 0, "Cart", false), at(source, 0, "Price", false), at(source, 1, "Price::ZERO", false)];
         mark(&mut occurrences, source).unwrap();
-        let in_signature: Vec<bool> = occurrences.iter().map(|o| o.in_signature).collect();
-        assert_eq!(in_signature, [true, true, false]);
+        let places: Vec<Place> = occurrences.iter().map(|o| o.place).collect();
+        assert_eq!(places, [Place::Signature, Place::Signature, Place::Body]);
     }
 
     #[test]
@@ -121,8 +127,8 @@ mod tests {
         let source = "trait Cart {\n    fn total(&self) -> Price;\n}\nfn tax() -> Price { Price::ZERO }";
         let mut occurrences = vec![at(source, 1, "Price", false), at(source, 3, "Price::ZERO", false)];
         mark(&mut occurrences, source).unwrap();
-        let in_body: Vec<bool> = occurrences.iter().map(|o| o.in_body).collect();
-        assert_eq!(in_body, [false, true]);
+        let places: Vec<Place> = occurrences.iter().map(|o| o.place).collect();
+        assert_eq!(places, [Place::Signature, Place::Body]);
     }
 
     #[test]

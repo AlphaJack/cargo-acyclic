@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-    scip::{Document, Occurrence, Range, contains, end, start},
+    scip::{Document, Occurrence, Place, Range, contains, end, start},
     symbol::Symbol,
 };
 
@@ -144,9 +144,9 @@ pub(crate) fn graphs(name: &str, documents: &[Document]) -> Graphs {
             if common < a.len() && common < b.len() {
                 add(&mut graphs.modules, module_path(&a[..=common]), module_path(&b[..=common]), at.clone());
             }
-            if !used.in_body && !within.symbol.is_inherent_method() {
+            if used.place != Place::Body && !within.symbol.is_inherent_method() {
                 let (from, to) = (format!("{name}::{from}"), format!("{name}::{to}"));
-                if used.in_signature {
+                if used.place == Place::Signature {
                     graphs.signatures.insert((from.clone(), to.clone()));
                 }
                 add(&mut graphs.items, from, to, at);
@@ -288,8 +288,7 @@ mod tests {
             symbol: Symbol::parse(symbol).unwrap(),
             definition,
             enclosing,
-            in_body: false,
-            in_signature: false,
+            place: Place::Outside,
             foreign: false,
         };
         // use crate::cart::Order as CartOrder;

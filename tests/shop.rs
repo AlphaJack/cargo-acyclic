@@ -17,7 +17,6 @@ fn a_shop_with_every_problem() {
   seed::customers -> seed::orders (seed/src/customers.rs:2, 1 use)
   seed::orders -> seed::customers (seed/src/orders.rs:2, 1 use)
 
-modules that depend on each other:
   shop::cart -> shop::catalog (src/cart/line.rs:2, 1 use)
   shop::catalog -> shop::checkout (src/catalog.rs:2, 1 use)
   shop::checkout -> shop::money (src/checkout.rs:2, 1 use)

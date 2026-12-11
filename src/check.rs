@@ -53,8 +53,14 @@ impl Crate {
 /// What the check finds across the crates.
 #[derive(Default)]
 struct Found {
-    /// Each problem's report.
+    /// Each problem's report, one per kind.
     failures: Vec<String>,
+    /// Each module cycle's report, of every crate.
+    module_cycles: Vec<String>,
+    /// Each item cycle's report, of every crate.
+    item_cycles: Vec<String>,
+    /// Each call up, of every crate.
+    upcalls: Vec<String>,
     modules: Graph,
     uses: Graph,
     problems: Problems,
@@ -65,7 +71,7 @@ struct Found {
 impl Found {
     /// A crate's cycles, but the allowed ones, and its calls up.
     fn add(&mut self, graphs: Graphs, allow: &[Allowed]) {
-        for (what, graph) in [("modules", &graphs.modules), ("items", &graphs.items)] {
+        for (modules, graph) in [(true, &graphs.modules), (false, &graphs.items)] {
             for cycle in cycles(graph) {
                 let exact = |(_, a): &(usize, &Allowed)| {
                     let mut members: Vec<&String> = a.cycle.iter().collect();
@@ -76,27 +82,32 @@ impl Found {
                     self.allowed.insert(i);
                     continue;
                 }
-                if what == "modules" {
+                if modules {
                     self.problems.cyclic.extend(edges_within(graph, &cycle));
+                    self.module_cycles.push(report(graph, &cycle));
                 } else {
                     self.problems.items.extend(cycle.iter().cloned());
+                    self.item_cycles.push(report(graph, &cycle));
                 }
-                self.failures.push(format!("{what} that depend on each other:\n{}", report(graph, &cycle)));
             }
         }
-        if !graphs.upcalls.is_empty() {
-            let lines: Vec<String> =
-                graphs.upcalls.iter().map(|u| format!("  {} -> {} ({})", u.caller, u.callee, u.at)).collect();
-            let lines = lines.join("\n");
-            self.failures.push(format!("functions that call their module's ancestors' free functions:\n{lines}"));
-        }
+        self.upcalls.extend(graphs.upcalls.iter().map(|u| format!("  {} -> {} ({})", u.caller, u.callee, u.at)));
         self.problems.upcalls.extend(graphs.upcalls.into_iter().map(|u| u.modules));
         self.modules.extend(graphs.modules);
         self.uses.extend(graphs.uses);
     }
 
-    /// Uses of a later layer, and settings that name what is not there.
+    /// The report of every crate's cycles and calls up, uses of a later layer, and settings that name what is not there.
     fn settle(&mut self, config: &Config) {
+        // Cycles apart by a blank line, under one heading for every crate.
+        let cycles = [("modules", &self.module_cycles), ("items", &self.item_cycles)];
+        for (what, reports) in cycles.into_iter().filter(|(_, r)| !r.is_empty()) {
+            self.failures.push(format!("{what} that depend on each other:\n{}", reports.join("\n\n")));
+        }
+        if !self.upcalls.is_empty() {
+            let lines = self.upcalls.join("\n");
+            self.failures.push(format!("functions that call their module's ancestors' free functions:\n{lines}"));
+        }
         let later = violations(&self.uses, &config.layers);
         if !later.is_empty() {
             let lines: Vec<String> = later.iter().map(|v| format!("  {} -> {} ({})", v.from, v.to, v.uses)).collect();

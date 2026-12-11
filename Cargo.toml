@@ -17,6 +17,8 @@ exclude = [".*", "tests", "clippy.toml", "deny.toml", "rustfmt.toml", "release-p
 anyhow = "1"
 # The crates of the workspace and their targets. Also the target directory and `[workspace.metadata.acyclic]`.
 cargo_metadata = "0.23"
+# The arguments, with --help and --version.
+clap = { version = "4", features = ["derive"] }
 # Where function bodies and `extern` blocks are. SCIP does not say.
 proc-macro2 = { version = "1", features = ["span-locations"] }
 serde = { version = "1", features = ["derive"] }

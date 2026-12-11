@@ -21,10 +21,10 @@ cargo binstall cargo-acyclic
 cargo acyclic
 
 # the module graph as a Mermaid flowchart with problems in bold red
-cargo acyclic --mermaid > layout.mmd
+cargo acyclic mermaid > layout.mmd
 
 # only those modules and the modules below them
-cargo acyclic --mermaid shop::cart shop::checkout
+cargo acyclic mermaid shop::cart shop::checkout
 ```
 
 The exit code tells the result:

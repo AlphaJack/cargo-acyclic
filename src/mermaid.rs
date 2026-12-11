@@ -160,17 +160,17 @@ fn quoted(label: &str) -> String {
 /// The module graph of every crate as a Mermaid flowchart, each crate and each module that has others below it a box
 /// around them. The graph links only siblings, so a use of a module's child shows as a use of the box.
 /// Two modules that use each other share one bold `<==>` link, another use in a cycle is
-/// a bold `==>`, a call up a dashed link, a use of a later layer a labeled bold link, and a module with items in a cycle a red box, all red. With `root`, only that
-/// module and those below it. Always a chart Mermaid can draw, even of no module.
-pub(crate) fn flowchart(modules: &Graph, problems: &Problems, root: Option<&str>) -> String {
+/// a bold `==>`, a call up a dashed link, a use of a later layer a labeled bold link, and a module with items in a cycle a red box, all red. With `roots`, only those
+/// modules and those below them. Always a chart Mermaid can draw, even of no module.
+pub(crate) fn flowchart(modules: &Graph, problems: &Problems, roots: &[&str]) -> String {
     let mut chart: Vec<Statement> = problems.report.iter().cloned().map(Statement::Comment).collect();
-    let below =
-        |module: &str| root.is_none_or(|r| module == r || module.strip_prefix(r).is_some_and(|m| m.starts_with("::")));
+    let under = |module: &str, r: &str| module == r || module.strip_prefix(r).is_some_and(|m| m.starts_with("::"));
+    let below = |module: &str| roots.is_empty() || roots.iter().any(|r| under(module, r));
     let named = modules.iter().flat_map(|(from, tos)| tos.keys().chain([from])).map(String::as_str);
     let crates = named.clone().map(|m| m.split("::").next().unwrap_or(m));
     let nodes: BTreeSet<&str> = named.chain(crates).filter(|m| below(m)).collect();
     if nodes.is_empty() {
-        let label = format!("no module {}", root.unwrap_or_default());
+        let label = format!("no module {}", roots.join(" or "));
         chart.push(Statement::Node { id: "missing".into(), label, red: false });
         return Chart(chart).to_string();
     }
@@ -256,7 +256,7 @@ mod tests {
             ..Problems::default()
         };
         assert_eq!(
-            flowchart(&graph, &problems, None),
+            flowchart(&graph, &problems, &[]),
             "flowchart LR
     %% functions that call their module's ancestors' free functions:
     %%   a -> b
@@ -281,7 +281,7 @@ mod tests {
             modules(&[("shop::a", "shop::b"), ("shop::b", "shop::a"), ("shop::b", "shop::c"), ("shop::c", "shop::a")]);
         let cyclic = [("shop::a", "shop::b"), ("shop::b", "shop::a"), ("shop::b", "shop::c"), ("shop::c", "shop::a")];
         let problems = Problems { cyclic: cyclic.map(|(f, t)| (f.into(), t.into())).into(), ..Problems::default() };
-        let chart = flowchart(&graph, &problems, None);
+        let chart = flowchart(&graph, &problems, &[]);
         let links: Vec<&str> = chart.lines().filter(|l| l.contains("=>") || l.contains("linkStyle")).collect();
         assert_eq!(
             links,
@@ -298,12 +298,22 @@ mod tests {
     fn a_root_keeps_the_modules_below_it() {
         let graph = modules(&[("shop::ir", "shop::ir::types"), ("shop::emit", "shop::ir")]);
         assert_eq!(
-            flowchart(&graph, &Problems::default(), Some("shop::ir")),
+            flowchart(&graph, &Problems::default(), &["shop::ir"]),
             "flowchart LR\n    subgraph shop__ir [ir]\n        shop__ir__types[types]\n    end\n    shop__ir --> shop__ir__types\n"
         );
         assert_eq!(
-            flowchart(&graph, &Problems::default(), Some("shop::cart")),
+            flowchart(&graph, &Problems::default(), &["shop::cart"]),
             "flowchart LR\n    missing[\"no module shop::cart\"]\n"
+        );
+    }
+
+    #[test]
+    fn several_roots_keep_the_modules_below_each() {
+        let graph =
+            modules(&[("shop::ir", "shop::ir::types"), ("shop::emit", "shop::ir"), ("shop::cli", "shop::emit")]);
+        assert_eq!(
+            flowchart(&graph, &Problems::default(), &["shop::ir", "shop::emit"]),
+            "flowchart LR\n    shop__emit[emit]\n    subgraph shop__ir [ir]\n        shop__ir__types[types]\n    end\n    shop__emit --> shop__ir\n    shop__ir   --> shop__ir__types\n"
         );
     }
 }

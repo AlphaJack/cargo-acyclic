@@ -26,8 +26,8 @@ const SETTINGS: &str = r#"{"cargo": {"features": "all"}, "cfg": {"setTest": fals
 pub(crate) enum Mode<'a> {
     /// What it finds.
     Check,
-    /// Only the module graph as a Mermaid flowchart, problems in red. With a module, only it and those below it.
-    Mermaid(Option<&'a str>),
+    /// Only the module graph as a Mermaid flowchart, problems in red. With modules, only them and those below them.
+    Mermaid(&'a [&'a str]),
 }
 
 /// A crate of the workspace: its library, or its binary if it has none.
@@ -157,7 +157,7 @@ pub(crate) fn check(mode: &Mode<'_>) -> Result<bool> {
         // Only the chart, which draws what is wrong, and its report as comments.
         Mode::Mermaid(start) => {
             found.problems.report = found.failures;
-            print!("{}", flowchart(&found.modules, &found.problems, *start));
+            print!("{}", flowchart(&found.modules, &found.problems, start));
         }
         Mode::Check if clean => {
             let names: Vec<&str> = crates.iter().map(|k| k.name.as_str()).collect();

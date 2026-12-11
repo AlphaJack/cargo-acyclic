@@ -8,8 +8,8 @@
 //! but not call their free functions: a helper that a parent and its children share goes in a module of its own.
 //! `[workspace.metadata.acyclic]` allows cycles and declares layers: see [`config`].
 //!
-//! Needs `rust-analyzer` (`rustup component add rust-analyzer`). `--mermaid [<module>]` prints only the module graph,
-//! or the part below `<module>`, as a Mermaid flowchart, the problems in bold red. It exits as the check does.
+//! Needs `rust-analyzer` (`rustup component add rust-analyzer`). `--mermaid [<module>...]` prints only the module graph,
+//! or the parts below the `<module>`s, as a Mermaid flowchart, the problems in bold red. It exits as the check does.
 
 mod check;
 mod config;
@@ -48,8 +48,7 @@ fn run() -> Result<bool> {
     }
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => check::check(&Mode::Check),
-        ["--mermaid"] => check::check(&Mode::Mermaid(None)),
-        ["--mermaid", module] => check::check(&Mode::Mermaid(Some(module))),
-        _ => bail!("usage: cargo acyclic [--mermaid [<module>]]"),
+        ["--mermaid", ref modules @ ..] => check::check(&Mode::Mermaid(modules)),
+        _ => bail!("usage: cargo acyclic [--mermaid [<module>...]]"),
     }
 }

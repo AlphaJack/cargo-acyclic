@@ -6,7 +6,7 @@ cargo acyclic checks the structure of a Rust workspace. It finds three kinds of 
 - Calls up the module tree. No function calls a free function of a parent module. If a parent and its children share a helper then the helper goes in a module of its own.
 - Layers out of order. If the workspace declares layers then a module uses only the layers before its own.
 
-It checks the library of each crate of the workspace, published or not. If a crate has no library then it checks its binary.
+It checks every target of every crate of the workspace, published or not: libraries, binaries, examples, tests, benches and build scripts. A target is named as the crate's library, or as its binary if it has none. Every other target adds its kind and name: `shop_bin_till`, `shop_example_tour`, `shop_test_checkout`, `shop_build`.
 
 ## Install
 

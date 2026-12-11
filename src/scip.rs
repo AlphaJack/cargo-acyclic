@@ -6,6 +6,7 @@ use super::symbol::Symbol;
 pub(crate) type Range = [u64; 4];
 
 /// `S`: the symbol, as SCIP writes it or parsed.
+#[derive(Clone)]
 pub(crate) struct Occurrence<S = Symbol> {
     pub(crate) range: Range,
     /// Without the scheme, the package and its version: `engine/Engine#due().`.
@@ -50,6 +51,7 @@ pub(crate) fn contains(outer: Range, inner: Range) -> bool {
 }
 
 /// A file of the index.
+#[derive(Clone)]
 pub(crate) struct Document<S = Symbol> {
     /// From the workspace's folder: `runtime/src/auth.rs`.
     pub(crate) path: String,

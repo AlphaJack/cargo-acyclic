@@ -1,6 +1,7 @@
-//! `cargo acyclic` on `tests/shop`, a crate with a cycle, uses of later layers, and settings left from what is gone, and
-//! `seed`, an unpublished crate with a cycle. Of its item cycles only those through a trait's signature or a reference
-//! count: a recursive type and states that return each other do not, and an allowed call up does not either.
+//! `cargo acyclic` on `tests/shop`, a crate with a cycle, uses of later layers, and settings left from what is gone,
+//! a binary with a cycle of its own that calls the library, and an example with a call up; and `seed`, an
+//! unpublished crate with a cycle. Of the item cycles only those through a trait's signature or a reference count: a
+//! recursive type and states that return each other do not, and an allowed call up does not either.
 
 use std::process::Command;
 
@@ -23,6 +24,9 @@ fn a_shop_with_every_problem() {
   shop::checkout -> shop::money (src/checkout.rs:2, 1 use)
   shop::money -> shop::cart (src/money.rs:2, 1 use)
 
+  shop_bin_shop::receipt -> shop_bin_shop::till (src/receipt.rs:2, 1 use)
+  shop_bin_shop::till -> shop_bin_shop::receipt (src/till.rs:3, 1 use)
+
 items that depend on each other:
   shop::cart::Cart -> shop::cart::Line (src/cart.rs:5, 1 use)
   shop::cart::Line -> shop::cart::Cart (src/cart.rs:9, 1 use)
@@ -32,6 +36,9 @@ items that depend on each other:
 
   shop::checkout::Pricing -> shop::checkout::Quote (src/checkout.rs:7, 1 use)
   shop::checkout::Quote -> shop::checkout::Pricing (src/checkout.rs:11, 1 use)
+
+functions that call their module's ancestors' free functions:
+  shop_example_tour::guide::step -> shop_example_tour::start (examples/tour.rs:3)
 
 modules that use a later layer:
   shop::catalog -> shop::checkout (src/catalog.rs:2, 1 use)

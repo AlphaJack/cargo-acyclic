@@ -23,8 +23,8 @@ cargo acyclic
 # the module graph as a Mermaid flowchart with problems in bold red
 cargo acyclic --mermaid > layout.mmd
 
-# only that module and the modules below it
-cargo acyclic --mermaid shop::cart
+# only those modules and the modules below them
+cargo acyclic --mermaid shop::cart shop::checkout
 ```
 
 The exit code tells the result:

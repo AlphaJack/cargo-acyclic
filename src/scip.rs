@@ -23,7 +23,7 @@ pub(crate) struct Occurrence<S = Symbol> {
 pub(crate) enum Place {
     /// Outside any function: in a field, a variant or a type alias.
     Outside,
-    /// Outside any function, behind a reference or a shared pointer: `&`, `*const`, `Rc`, `Arc` or `Weak`.
+    /// Outside any function, behind a pointer that owns nothing: `&`, `*const`, `*mut` or `Weak`. `Rc` and `Arc` own.
     Pointer,
     /// In a function's signature: its parameters, return type and bounds.
     Signature,

@@ -102,7 +102,7 @@ impl<'ast> Visit<'ast> for Blocks<'_> {
 
     fn visit_type_path(&mut self, path: &'ast syn::TypePath) {
         if let Some(last) = path.path.segments.last()
-            && ["Rc", "Arc", "Weak"].iter().any(|shared| last.ident == shared)
+            && last.ident == "Weak"
         {
             self.pointers.push(self.spanned(&last.arguments));
         }
@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_field_behind_a_pointer_owns_nothing() {
-        let source = "struct Line<'c> {\n    cart: &'c Cart,\n    order: Weak<Order>,\n    price: Box<Price>,\n}";
+        let source = "struct Line<'c> {\n    cart: &'c Cart,\n    order: Weak<Order>,\n    price: Rc<Price>,\n}";
         let mut occurrences =
             vec![at(source, 1, "Cart", false), at(source, 2, "Order", false), at(source, 3, "Price", false)];
         mark(&mut occurrences, source).unwrap();

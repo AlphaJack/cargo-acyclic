@@ -8,8 +8,9 @@
 //! but not call their free functions: a helper that a parent and its children share goes in a module of its own.
 //! `[workspace.metadata.acyclic]` allows cycles and declares layers: see [`config`].
 //!
-//! Needs `rust-analyzer` (`rustup component add rust-analyzer`). `--mermaid [<module>...]` prints only the module graph,
-//! or the parts below the `<module>`s, as a Mermaid flowchart, the problems in bold red. It exits as the check does.
+//! Needs `rust-analyzer` (`rustup component add rust-analyzer`). `cargo acyclic mermaid [<module>...]` prints only the
+//! module graph, or the parts below the `<module>`s, as a Mermaid flowchart, the problems in bold red. It exits as the
+//! check does.
 
 mod check;
 mod config;
@@ -21,16 +22,43 @@ mod scip;
 mod source;
 mod symbol;
 
-use std::{env, process::ExitCode};
+use std::process::ExitCode;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
+use clap::Parser;
 
 use self::check::Mode;
 
+/// As `cargo acyclic`, cargo runs `cargo-acyclic acyclic`.
+#[derive(Parser)]
+#[command(name = "cargo", bin_name = "cargo")]
+enum Cargo {
+    Acyclic(Acyclic),
+}
+
+/// Checks that the modules of a Rust workspace have no cycles, no calls up and their layers in order.
+#[derive(clap::Args)]
+#[command(version)]
+struct Acyclic {
+    /// Without one, the check.
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Prints only the module graph as a Mermaid flowchart, problems in bold red, or the parts below the modules given.
+    Mermaid {
+        /// Such as `shop::cart`, or a crate's name for the whole crate.
+        modules: Vec<String>,
+    },
+}
+
 /// Exits with 0 if the check finds nothing, 1 if it finds something, 2 if it cannot tell, as for settings that do not
-/// parse.
+/// parse or arguments clap rejects.
 fn main() -> ExitCode {
-    match run() {
+    let Cargo::Acyclic(args) = Cargo::parse();
+    match run(&args) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(e) => {
@@ -40,15 +68,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<bool> {
-    let mut args: Vec<String> = env::args().skip(1).collect();
-    // As `cargo acyclic`, cargo passes the subcommand's name first.
-    if args.first().is_some_and(|a| a == "acyclic") {
-        args.remove(0);
-    }
-    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => check::check(&Mode::Check),
-        ["--mermaid", ref modules @ ..] => check::check(&Mode::Mermaid(modules)),
-        _ => bail!("usage: cargo acyclic [--mermaid [<module>...]]"),
+fn run(args: &Acyclic) -> Result<bool> {
+    match &args.command {
+        None => check::check(&Mode::Check),
+        Some(Command::Mermaid { modules }) => {
+            check::check(&Mode::Mermaid(&modules.iter().map(String::as_str).collect::<Vec<_>>()))
+        }
     }
 }

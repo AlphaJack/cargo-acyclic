@@ -18,6 +18,7 @@ pub(crate) fn mark(occurrences: &mut [Occurrence], source: &str) -> Result<()> {
         bodies: Vec::new(),
         signatures: Vec::new(),
         pointers: Vec::new(),
+        fields: Vec::new(),
         foreign: Vec::new(),
     };
     blocks.visit_file(&syn::parse_file(source)?);
@@ -29,6 +30,8 @@ pub(crate) fn mark(occurrences: &mut [Occurrence], source: &str) -> Result<()> {
             Place::Signature
         } else if within(&blocks.pointers) {
             Place::Pointer
+        } else if within(&blocks.fields) {
+            Place::Field
         } else {
             Place::Outside
         };
@@ -37,12 +40,14 @@ pub(crate) fn mark(occurrences: &mut [Occurrence], source: &str) -> Result<()> {
     Ok(())
 }
 
-/// The braces of function bodies and of `extern` blocks, function signatures, and what pointers point to.
+/// The braces of function bodies and of `extern` blocks, function signatures, what pointers point to, and the types
+/// of fields.
 struct Blocks<'s> {
     lines: Vec<&'s str>,
     bodies: Vec<Range>,
     signatures: Vec<Range>,
     pointers: Vec<Range>,
+    fields: Vec<Range>,
     foreign: Vec<Range>,
 }
 
@@ -88,6 +93,11 @@ impl<'ast> Visit<'ast> for Blocks<'_> {
             self.bodies.push(self.braces(&body.brace_token.span));
         }
         visit::visit_trait_item_fn(self, f);
+    }
+
+    fn visit_field(&mut self, field: &'ast syn::Field) {
+        self.fields.push(self.spanned(&field.ty));
+        visit::visit_field(self, field);
     }
 
     fn visit_type_reference(&mut self, reference: &'ast syn::TypeReference) {
@@ -156,7 +166,16 @@ mod tests {
             vec![at(source, 1, "Cart", false), at(source, 2, "Order", false), at(source, 3, "Price", false)];
         mark(&mut occurrences, source).unwrap();
         let places: Vec<Place> = occurrences.iter().map(|o| o.place).collect();
-        assert_eq!(places, [Place::Pointer, Place::Pointer, Place::Outside]);
+        assert_eq!(places, [Place::Pointer, Place::Pointer, Place::Field]);
+    }
+
+    #[test]
+    fn a_bound_is_no_field() {
+        let source = "trait Discount: AsRef<Coupon> {}\nstruct Coupon {\n    rule: Box<dyn Discount>,\n}";
+        let mut occurrences = vec![at(source, 0, "Coupon", false), at(source, 2, "Discount", false)];
+        mark(&mut occurrences, source).unwrap();
+        let places: Vec<Place> = occurrences.iter().map(|o| o.place).collect();
+        assert_eq!(places, [Place::Outside, Place::Field]);
     }
 
     #[test]

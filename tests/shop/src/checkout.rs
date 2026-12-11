@@ -10,3 +10,10 @@ pub(crate) trait Pricing {
 pub(crate) struct Quote {
     pub(crate) rule: Box<dyn Pricing>,
 }
+
+/// A discount names the coupon it reads from, and a coupon keeps its discount: no recursive type.
+pub(crate) trait Discount: AsRef<Coupon> {}
+
+pub(crate) struct Coupon {
+    pub(crate) rule: Box<dyn Discount>,
+}

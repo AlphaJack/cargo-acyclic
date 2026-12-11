@@ -22,8 +22,10 @@ pub(crate) struct Occurrence<S = Symbol> {
 /// Where in the source an occurrence is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Place {
-    /// Outside any function: in a field, a variant or a type alias.
+    /// Outside any function and any field: in a bound, a type alias or a constant's type.
     Outside,
+    /// In the type of a field or of a variant's field, which owns what it names.
+    Field,
     /// Outside any function, behind a pointer that owns nothing: `&`, `*const`, `*mut` or `Weak`. `Rc` and `Arc` own.
     Pointer,
     /// In a function's signature: its parameters, return type and bounds.

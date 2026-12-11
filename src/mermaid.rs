@@ -309,7 +309,8 @@ mod tests {
 
     #[test]
     fn several_roots_keep_the_modules_below_each() {
-        let graph = modules(&[("shop::ir", "shop::ir::types"), ("shop::emit", "shop::ir"), ("shop::cli", "shop::emit")]);
+        let graph =
+            modules(&[("shop::ir", "shop::ir::types"), ("shop::emit", "shop::ir"), ("shop::cli", "shop::emit")]);
         assert_eq!(
             flowchart(&graph, &Problems::default(), &["shop::ir", "shop::emit"]),
             "flowchart LR\n    shop__emit[emit]\n    subgraph shop__ir [ir]\n        shop__ir__types[types]\n    end\n    shop__emit --> shop__ir\n    shop__ir   --> shop__ir__types\n"

@@ -74,6 +74,11 @@ impl Symbol {
         }
     }
 
+    /// Whether it is a method of an inherent `impl` block.
+    pub(crate) fn is_inherent_method(&self) -> bool {
+        self.inherent_self_type().is_some() && self.0.last().is_some_and(|d| d.kind == Kind::Method)
+    }
+
     /// The type of that name: `engine/Engine#` for `Engine` in `engine`.
     pub(crate) fn is_type_named(&self, name: &str) -> bool {
         matches!(&self.0[self.modules().len()..], [Descriptor { name: n, kind: Kind::Type }] if n == name)

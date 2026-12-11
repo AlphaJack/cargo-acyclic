@@ -2,7 +2,7 @@
 
 cargo acyclic checks the structure of a Rust workspace. It finds three kinds of problems:
 
-- Cycles between modules. It also finds cycles between items through their signatures and fields.
+- Cycles between modules. It also finds cycles between items through their fields and signatures, but not a recursive type, whose cycle runs through fields only.
 - Calls up the module tree. No function calls a free function of a parent module. If a parent and its children share a helper then the helper goes in a module of its own.
 - Layers out of order. If the workspace declares layers then a module uses only the layers before its own.
 
@@ -41,16 +41,20 @@ Put the settings in the root `Cargo.toml` of the workspace. A crate without a wo
 
 ```toml
 [workspace.metadata.acyclic]
-# Item cycles to allow. Each entry names the exact cycle and the reason it is there.
-allow = [{ cycle = ["shop::Order", "shop::Line"], reason = "an order holds lines that name their order" }]
+# Cycles and calls up to allow, each with the reason it is there. A cycle entry names the exact cycle.
+# A calls_up_to entry allows calls from below a module to its free functions.
+allow = [
+    { cycle = ["shop::Order", "shop::Line"], reason = "an order holds lines that name their order" },
+    { calls_up_to = "shop::orders", reason = "refunds number like orders" },
+]
 # Modules in order. Each module may use the modules before it and never one after it.
 # An entry is a module or a list of modules on the same layer.
 layers = ["shop::money", "shop::catalog", ["shop::cart", "shop::checkout"]]
 ```
 
-The check fails if a setting names a module or a cycle that is no longer there.
+The check fails if a setting names a module, a cycle or a call up that is no longer there.
 
 ## Internals
 
 - rust-analyzer indexes the workspace as [SCIP](https://github.com/sourcegraph/scip) into `target/acyclic`. The index has every feature and no tests.
-- syn tells function bodies from signatures. A module uses what its items name in their bodies too. An item uses only what its signatures and fields name.
+- syn tells function bodies from signatures. A module uses what its items name in their bodies too. An item uses only what its fields and signatures name, but not the signatures of its own inherent methods: `DraftOrder::place` returning a `PlacedOrder` is code, as in a body.

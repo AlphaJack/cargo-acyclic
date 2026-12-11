@@ -8,5 +8,9 @@ edition = "2024"
 members = ["seed"]
 
 [package.metadata.acyclic]
-allow = [{ cycle = ["shop::Order", "shop::Line"], reason = "a cycle that is gone" }]
+allow = [
+    { cycle = ["shop::Order", "shop::Line"], reason = "a cycle that is gone" },
+    { calls_up_to = "shop::orders", reason = "refunds number like orders" },
+    { calls_up_to = "shop::catalog", reason = "calls that are gone" },
+]
 layers = ["shop::money", ["shop::cart", "shop::catalog"], "shop::checkout", "shop::basket"]

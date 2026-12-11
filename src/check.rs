@@ -14,7 +14,7 @@ use crate::{
     graph::{Graph, Graphs, cycles, graphs, shortest_cycle},
     layers::{unknown, violations},
     mermaid::{Problems, flowchart},
-    scip::{Document, Occurrence, documents},
+    scip::{Document, Occurrence, Place, documents},
     source::mark,
     symbol::Symbol,
 };
@@ -64,16 +64,21 @@ struct Found {
     modules: Graph,
     uses: Graph,
     problems: Problems,
-    /// The allowed cycles that are still cycles, by their place in the settings.
+    /// The allowed cycles and calls up that still happen, by their place in the settings.
     allowed: BTreeSet<usize>,
 }
 
 impl Found {
-    /// A crate's cycles, but the allowed ones, and its calls up.
+    /// A crate's cycles but recursive types, and its calls up, but the allowed ones.
     fn add(&mut self, graphs: Graphs, allow: &[Allowed]) {
-        for (modules, graph) in [(true, &graphs.modules), (false, &graphs.items)] {
+        let Graphs { modules: module_graph, uses, items, links, mut upcalls } = graphs;
+        for (modules, graph) in [(true, &module_graph), (false, &items)] {
             for cycle in cycles(graph) {
+                if !modules && !edges_within(graph, &cycle).iter().any(|e| links.contains(e)) {
+                    continue;
+                }
                 let exact = |(_, a): &(usize, &Allowed)| {
+                    let Allowed::Cycle(a) = a else { return false };
                     let mut members: Vec<&String> = a.cycle.iter().collect();
                     members.sort_unstable();
                     members.iter().copied().eq(cycle.iter())
@@ -91,10 +96,15 @@ impl Found {
                 }
             }
         }
-        self.upcalls.extend(graphs.upcalls.iter().map(|u| format!("  {} -> {} ({})", u.caller, u.callee, u.at)));
-        self.problems.upcalls.extend(graphs.upcalls.into_iter().map(|u| u.modules));
-        self.modules.extend(graphs.modules);
-        self.uses.extend(graphs.uses);
+        upcalls.retain(|u| {
+            let to = |(_, a): &(usize, &Allowed)| matches!(a, Allowed::CallsUp(a) if a.calls_up_to == u.modules.1);
+            let allowed = allow.iter().enumerate().find(to).map(|(i, _)| i);
+            allowed.inspect(|i| _ = self.allowed.insert(*i)).is_none()
+        });
+        self.upcalls.extend(upcalls.iter().map(|u| format!("  {} -> {} ({})", u.caller, u.callee, u.at)));
+        self.problems.upcalls.extend(upcalls.into_iter().map(|u| u.modules));
+        self.modules.extend(module_graph);
+        self.uses.extend(uses);
     }
 
     /// The report of every crate's cycles and calls up, uses of a later layer, and settings that name what is not there.
@@ -120,18 +130,19 @@ impl Found {
             self.failures
                 .push(format!("layers that name no module; fix the acyclic settings:\n  {}", gone.join("\n  ")));
         }
-        let stale: Vec<String> = config
-            .allow
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| !self.allowed.contains(i))
-            .map(|(_, a)| format!("  {} ({})", a.cycle.join(", "), a.reason))
-            .collect();
-        if !stale.is_empty() {
-            self.failures.push(format!(
-                "allowed cycles that are no longer cycles; remove them from the acyclic settings:\n{}",
-                stale.join("\n")
-            ));
+        let (mut cycles, mut calls) = (Vec::new(), Vec::new());
+        for (_, allowed) in config.allow.iter().enumerate().filter(|(i, _)| !self.allowed.contains(i)) {
+            match allowed {
+                Allowed::Cycle(a) => cycles.push(format!("  {} ({})", a.cycle.join(", "), a.reason)),
+                Allowed::CallsUp(a) => calls.push(format!("  {} ({})", a.calls_up_to, a.reason)),
+            }
+        }
+        for (what, stale) in [("cycles that are no longer cycles", cycles), ("calls up that no function makes", calls)]
+        {
+            if !stale.is_empty() {
+                let stale = stale.join("\n");
+                self.failures.push(format!("allowed {what}; remove them from the acyclic settings:\n{stale}"));
+            }
         }
     }
 }
@@ -241,7 +252,7 @@ fn local(root: &Path, krate: &Crate, documents: Vec<Document<String>>) -> Result
             let symbol = Symbol::parse(&text)
                 .with_context(|| format!("{path}: a symbol that SCIP's grammar does not allow: {text}"))?;
             let Occurrence { range, definition, enclosing, .. } = o;
-            own.push(Occurrence { range, symbol, definition, enclosing, in_body: false, foreign: false });
+            own.push(Occurrence { range, symbol, definition, enclosing, place: Place::Outside, foreign: false });
         }
         mark(&mut own, &edge::source(&root.join(&path))?).with_context(|| format!("cannot parse {path}"))?;
         parsed.push(Document { path, occurrences: own });

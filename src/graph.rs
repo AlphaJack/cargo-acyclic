@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-    scip::{Document, Occurrence, Range, contains, end, start},
+    scip::{Document, Occurrence, Place, Range, contains, end, start},
     symbol::Symbol,
 };
 
@@ -70,8 +70,12 @@ pub(crate) struct Graphs {
     pub(crate) modules: Graph,
     /// Uses between any two modules, each named in full: what layers check.
     pub(crate) uses: Graph,
-    /// Uses in signatures and fields.
+    /// Uses in fields and signatures, but not those of a type's own inherent methods: those are code that makes or
+    /// takes another type, as `DraftOrder::place` returns a `PlacedOrder`.
     pub(crate) items: Graph,
+    /// The item uses that own nothing: a signature's, of a trait's method or a free function, or a pointer's. A cycle
+    /// without one is a recursive type.
+    pub(crate) links: BTreeSet<(String, String)>,
     pub(crate) upcalls: BTreeSet<Upcall>,
 }
 
@@ -99,8 +103,13 @@ pub(crate) fn graphs(name: &str, documents: &[Document]) -> Graphs {
         .map(|o| &o.symbol)
         .collect();
     let module_path = |m: &[&str]| std::iter::once(name).chain(m.iter().copied()).collect::<Vec<_>>().join("::");
-    let mut graphs =
-        Graphs { modules: Graph::new(), uses: Graph::new(), items: Graph::new(), upcalls: BTreeSet::new() };
+    let mut graphs = Graphs {
+        modules: Graph::new(),
+        uses: Graph::new(),
+        items: Graph::new(),
+        links: BTreeSet::new(),
+        upcalls: BTreeSet::new(),
+    };
     for Document { path, occurrences } in documents {
         for used in occurrences.iter().filter(|o| !o.definition) {
             // What items name, not `use` declarations: those of test modules are indexed too.
@@ -135,8 +144,12 @@ pub(crate) fn graphs(name: &str, documents: &[Document]) -> Graphs {
             if common < a.len() && common < b.len() {
                 add(&mut graphs.modules, module_path(&a[..=common]), module_path(&b[..=common]), at.clone());
             }
-            if !used.in_body {
-                add(&mut graphs.items, format!("{name}::{from}"), format!("{name}::{to}"), at);
+            if used.place != Place::Body && !within.symbol.is_inherent_method() {
+                let (from, to) = (format!("{name}::{from}"), format!("{name}::{to}"));
+                if matches!(used.place, Place::Signature | Place::Pointer) {
+                    graphs.links.insert((from.clone(), to.clone()));
+                }
+                add(&mut graphs.items, from, to, at);
             }
         }
     }
@@ -275,7 +288,7 @@ mod tests {
             symbol: Symbol::parse(symbol).unwrap(),
             definition,
             enclosing,
-            in_body: false,
+            place: Place::Outside,
             foreign: false,
         };
         // use crate::cart::Order as CartOrder;

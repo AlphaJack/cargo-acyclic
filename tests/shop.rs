@@ -1,5 +1,6 @@
 //! `cargo acyclic` on `tests/shop`, a crate with a cycle, uses of later layers, and settings left from what is gone, and
-//! `seed`, an unpublished crate with a cycle.
+//! `seed`, an unpublished crate with a cycle. Of its item cycles only the one through a trait's signature counts: a
+//! recursive type and states that return each other are not, and an allowed call up is not either.
 
 use std::process::Command;
 
@@ -22,6 +23,10 @@ fn a_shop_with_every_problem() {
   shop::checkout -> shop::money (src/checkout.rs:2, 1 use)
   shop::money -> shop::cart (src/money.rs:2, 1 use)
 
+items that depend on each other:
+  shop::checkout::Pricing -> shop::checkout::Quote (src/checkout.rs:7, 1 use)
+  shop::checkout::Quote -> shop::checkout::Pricing (src/checkout.rs:11, 1 use)
+
 modules that use a later layer:
   shop::catalog -> shop::checkout (src/catalog.rs:2, 1 use)
   shop::money -> shop::cart::line (src/money.rs:2, 1 use)
@@ -31,6 +36,9 @@ layers that name no module; fix the acyclic settings:
 
 allowed cycles that are no longer cycles; remove them from the acyclic settings:
   shop::Order, shop::Line (a cycle that is gone)
+
+allowed calls up that no function makes; remove them from the acyclic settings:
+  shop::catalog (calls that are gone)
 "
     );
     assert_eq!(out.status.code(), Some(1));

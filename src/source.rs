@@ -1,63 +1,83 @@
-//! What SCIP does not say, read from the source with syn: where function bodies are and what `extern` blocks declare.
+//! What SCIP does not say, read from the source with syn: where function bodies and signatures are and what `extern`
+//! blocks declare.
 
 use anyhow::Result;
-use proc_macro2::{LineColumn, extra::DelimSpan};
-use syn::visit::{self, Visit};
+use proc_macro2::{LineColumn, Span, extra::DelimSpan};
+use syn::{
+    spanned::Spanned,
+    visit::{self, Visit},
+};
 
 use super::scip::{Occurrence, Range, contains};
 
-/// Marks what function bodies name and what `extern` blocks declare. rust-analyzer may index two declarations of the
+/// Marks what function bodies and signatures name and what `extern` blocks declare. rust-analyzer may index two declarations of the
 /// same C function as one item at the crate's root, which would look like a call up to it.
 pub(crate) fn mark(occurrences: &mut [Occurrence], source: &str) -> Result<()> {
-    let mut blocks = Blocks { lines: source.lines().collect(), bodies: Vec::new(), foreign: Vec::new() };
+    let mut blocks =
+        Blocks { lines: source.lines().collect(), bodies: Vec::new(), signatures: Vec::new(), foreign: Vec::new() };
     blocks.visit_file(&syn::parse_file(source)?);
     for o in occurrences {
         o.in_body = blocks.bodies.iter().any(|b| contains(*b, o.range));
+        o.in_signature = blocks.signatures.iter().any(|s| contains(*s, o.range));
         o.foreign = o.definition && blocks.foreign.iter().any(|b| contains(*b, o.range));
     }
     Ok(())
 }
 
-/// The braces of function bodies and of `extern` blocks.
+/// The braces of function bodies and of `extern` blocks, and function signatures.
 struct Blocks<'s> {
     lines: Vec<&'s str>,
     bodies: Vec<Range>,
+    signatures: Vec<Range>,
     foreign: Vec<Range>,
 }
 
 impl Blocks<'_> {
-    /// From the opening brace to the closing one, as SCIP counts: lines from zero, columns in bytes.
-    fn range(&self, braces: &DelimSpan) -> Range {
+    /// From the opening brace to the closing one.
+    fn braces(&self, braces: &DelimSpan) -> Range {
+        self.range(braces.open().start(), braces.close().end())
+    }
+
+    fn signature(&self, signature: &syn::Signature) -> Range {
+        let span: Span = signature.span();
+        self.range(span.start(), span.end())
+    }
+
+    /// As SCIP counts: lines from zero, columns in bytes.
+    fn range(&self, from: LineColumn, to: LineColumn) -> Range {
         let at = |p: LineColumn| {
             let text = self.lines.get(p.line - 1).copied().unwrap_or_default();
             let column = text.char_indices().nth(p.column).map_or(text.len(), |(byte, _)| byte);
             [p.line as u64 - 1, column as u64]
         };
-        let ([line, column], [end_line, end]) = (at(braces.open().start()), at(braces.close().end()));
+        let ([line, column], [end_line, end]) = (at(from), at(to));
         [line, column, end_line, end]
     }
 }
 
 impl<'ast> Visit<'ast> for Blocks<'_> {
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
-        self.bodies.push(self.range(&f.block.brace_token.span));
+        self.signatures.push(self.signature(&f.sig));
+        self.bodies.push(self.braces(&f.block.brace_token.span));
         visit::visit_item_fn(self, f);
     }
 
     fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
-        self.bodies.push(self.range(&f.block.brace_token.span));
+        self.signatures.push(self.signature(&f.sig));
+        self.bodies.push(self.braces(&f.block.brace_token.span));
         visit::visit_impl_item_fn(self, f);
     }
 
     fn visit_trait_item_fn(&mut self, f: &'ast syn::TraitItemFn) {
+        self.signatures.push(self.signature(&f.sig));
         if let Some(body) = &f.default {
-            self.bodies.push(self.range(&body.brace_token.span));
+            self.bodies.push(self.braces(&body.brace_token.span));
         }
         visit::visit_trait_item_fn(self, f);
     }
 
     fn visit_item_foreign_mod(&mut self, block: &'ast syn::ItemForeignMod) {
-        self.foreign.push(self.range(&block.brace_token.span));
+        self.foreign.push(self.braces(&block.brace_token.span));
         visit::visit_item_foreign_mod(self, block);
     }
 }
@@ -73,7 +93,7 @@ mod tests {
         let (line, column) = (line as u64, column as u64);
         let range = [line, column, line, column + word.len() as u64];
         let symbol = Symbol::parse("item().").unwrap();
-        Occurrence { range, symbol, definition, enclosing: None, in_body: false, foreign: false }
+        Occurrence { range, symbol, definition, enclosing: None, in_body: false, in_signature: false, foreign: false }
     }
 
     #[test]
@@ -84,6 +104,16 @@ mod tests {
         mark(&mut occurrences, source).unwrap();
         let in_body: Vec<bool> = occurrences.iter().map(|o| o.in_body).collect();
         assert_eq!(in_body, [false, false, true]);
+    }
+
+    #[test]
+    fn a_signature_ends_where_the_body_starts() {
+        let source = "fn total(cart: Cart) -> Price {\n    Price::ZERO\n}";
+        let mut occurrences =
+            vec![at(source, 0, "Cart", false), at(source, 0, "Price", false), at(source, 1, "Price::ZERO", false)];
+        mark(&mut occurrences, source).unwrap();
+        let in_signature: Vec<bool> = occurrences.iter().map(|o| o.in_signature).collect();
+        assert_eq!(in_signature, [true, true, false]);
     }
 
     #[test]

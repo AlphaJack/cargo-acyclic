@@ -70,8 +70,12 @@ pub(crate) struct Graphs {
     pub(crate) modules: Graph,
     /// Uses between any two modules, each named in full: what layers check.
     pub(crate) uses: Graph,
-    /// Uses in signatures and fields.
+    /// Uses in fields and signatures, but not those of a type's own inherent methods: those are code that makes or
+    /// takes another type, as `DraftOrder::place` returns a `PlacedOrder`.
     pub(crate) items: Graph,
+    /// The item uses that a signature makes, of a trait's method or a free function. A cycle without one is a recursive
+    /// type.
+    pub(crate) signatures: BTreeSet<(String, String)>,
     pub(crate) upcalls: BTreeSet<Upcall>,
 }
 
@@ -99,8 +103,13 @@ pub(crate) fn graphs(name: &str, documents: &[Document]) -> Graphs {
         .map(|o| &o.symbol)
         .collect();
     let module_path = |m: &[&str]| std::iter::once(name).chain(m.iter().copied()).collect::<Vec<_>>().join("::");
-    let mut graphs =
-        Graphs { modules: Graph::new(), uses: Graph::new(), items: Graph::new(), upcalls: BTreeSet::new() };
+    let mut graphs = Graphs {
+        modules: Graph::new(),
+        uses: Graph::new(),
+        items: Graph::new(),
+        signatures: BTreeSet::new(),
+        upcalls: BTreeSet::new(),
+    };
     for Document { path, occurrences } in documents {
         for used in occurrences.iter().filter(|o| !o.definition) {
             // What items name, not `use` declarations: those of test modules are indexed too.
@@ -135,8 +144,12 @@ pub(crate) fn graphs(name: &str, documents: &[Document]) -> Graphs {
             if common < a.len() && common < b.len() {
                 add(&mut graphs.modules, module_path(&a[..=common]), module_path(&b[..=common]), at.clone());
             }
-            if !used.in_body {
-                add(&mut graphs.items, format!("{name}::{from}"), format!("{name}::{to}"), at);
+            if !used.in_body && !within.symbol.is_inherent_method() {
+                let (from, to) = (format!("{name}::{from}"), format!("{name}::{to}"));
+                if used.in_signature {
+                    graphs.signatures.insert((from.clone(), to.clone()));
+                }
+                add(&mut graphs.items, from, to, at);
             }
         }
     }
@@ -276,6 +289,7 @@ mod tests {
             definition,
             enclosing,
             in_body: false,
+            in_signature: false,
             foreign: false,
         };
         // use crate::cart::Order as CartOrder;

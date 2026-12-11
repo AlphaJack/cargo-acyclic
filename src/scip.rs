@@ -14,6 +14,8 @@ pub(crate) struct Occurrence<S = Symbol> {
     /// Of a definition: the whole item, body included.
     pub(crate) enclosing: Option<Range>,
     pub(crate) in_body: bool,
+    /// In a function's signature: its parameters, return type and bounds.
+    pub(crate) in_signature: bool,
     /// A C function declared in an `extern` block: no module owns it.
     pub(crate) foreign: bool,
 }
@@ -94,7 +96,7 @@ fn occurrence(bytes: &[u8]) -> Option<Occurrence<String>> {
             _ => {}
         }
     }
-    Some(Occurrence { range: range?, symbol, definition, enclosing, in_body: false, foreign: false })
+    Some(Occurrence { range: range?, symbol, definition, enclosing, in_body: false, in_signature: false, foreign: false })
 }
 
 /// From `[line, column, end column]` on one line, else `[line, column, end line, end column]`.

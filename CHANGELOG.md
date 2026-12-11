@@ -25,6 +25,7 @@
 #### Check
 
 - Only a field's type owns what it names, not a bound ([#13](https://github.com/AlphaJack/cargo-acyclic/pull/13))
+- Read the fields of items declared in a macro's call ([#14](https://github.com/AlphaJack/cargo-acyclic/pull/14))
 
 ## [0.1.0](https://github.com/AlphaJack/cargo-acyclic/releases/tag/v0.1.0) - 2026-11-13
 

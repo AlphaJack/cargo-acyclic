@@ -119,6 +119,15 @@ impl<'ast> Visit<'ast> for Blocks<'_> {
         visit::visit_type_path(self, path);
     }
 
+    /// A macro's call that holds items, such as `object! { struct Tree { .. } }`, keeps the spans of its tokens, so its
+    /// items mark the source as if they stood outside it.
+    fn visit_macro(&mut self, call: &'ast syn::Macro) {
+        if let Ok(file) = syn::parse2::<syn::File>(call.tokens.clone()) {
+            self.visit_file(&file);
+        }
+        visit::visit_macro(self, call);
+    }
+
     fn visit_item_foreign_mod(&mut self, block: &'ast syn::ItemForeignMod) {
         self.foreign.push(self.braces(&block.brace_token.span));
         visit::visit_item_foreign_mod(self, block);
@@ -176,6 +185,14 @@ mod tests {
         mark(&mut occurrences, source).unwrap();
         let places: Vec<Place> = occurrences.iter().map(|o| o.place).collect();
         assert_eq!(places, [Place::Outside, Place::Field]);
+    }
+
+    #[test]
+    fn a_field_in_a_macro_call_is_a_field() {
+        let source = "items! {\n    struct Shelf {\n        bins: Vec<Bin>,\n    }\n}";
+        let mut occurrences = vec![at(source, 2, "Bin", false)];
+        mark(&mut occurrences, source).unwrap();
+        assert_eq!(occurrences[0].place, Place::Field);
     }
 
     #[test]

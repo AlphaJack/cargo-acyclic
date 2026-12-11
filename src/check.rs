@@ -30,7 +30,7 @@ pub(crate) enum Mode<'a> {
     Mermaid(Option<&'a str>),
 }
 
-/// A crate the workspace publishes: its library, or its binary if it has none.
+/// A crate of the workspace: its library, or its binary if it has none.
 struct Crate {
     /// In SCIP's symbols: `cargo-apy`.
     package: String,
@@ -189,7 +189,7 @@ fn edges_within(graph: &Graph, component: &[String]) -> Vec<(String, String)> {
     edges.map(|(from, to)| (from.clone(), to.clone())).collect()
 }
 
-/// The workspace's published packages, each with its library, or else its binary named as the package, or else its
+/// The workspace's packages, each with its library, or else its binary named as the package, or else its
 /// first binary.
 fn crates(metadata: &Metadata) -> Vec<Crate> {
     // SCIP paths use `/` on every system.
@@ -200,11 +200,8 @@ fn crates(metadata: &Metadata) -> Vec<Crate> {
     let library =
         |t: &&Target| t.kind.iter().any(|k| matches!(k, TargetKind::Lib | TargetKind::RLib | TargetKind::ProcMacro));
     let binary = |t: &&Target| t.kind.contains(&TargetKind::Bin);
-    // `publish = false` is an empty list of registries.
-    let published =
-        metadata.workspace_packages().into_iter().filter(|p| p.publish.as_ref().is_none_or(|r| !r.is_empty()));
     let mut crates = Vec::new();
-    for package in published {
+    for package in metadata.workspace_packages() {
         let targets = || package.targets.iter();
         let named = || targets().filter(binary).find(|t| t.name == package.name.as_str());
         let Some(target) = targets().find(library).or_else(named).or_else(|| targets().find(binary)) else {

@@ -267,27 +267,35 @@ pub(crate) fn cycles(graph: &Graph) -> Vec<Vec<String>> {
 /// The shortest cycle among the nodes of `component`, as its nodes in order: the first one breadth-first search finds,
 /// so the same graph always gives the same cycle.
 pub(crate) fn shortest_cycle<'g>(graph: &'g Graph, component: &[String]) -> Vec<&'g str> {
-    let inside = |node: &&String| component.contains(node);
+    let inside: BTreeSet<&str> = component.iter().map(String::as_str).collect();
     let mut best: Option<Vec<&str>> = None;
-    for first in graph.keys().filter(inside) {
-        let (mut parents, mut queue) = (BTreeMap::<&str, &str>::new(), VecDeque::from([first.as_str()]));
+    for first in graph.keys().map(String::as_str).filter(|n| inside.contains(n)) {
+        // A loop no shorter than the best one found is of no use: the search stops at its length.
+        let limit = best.as_ref().map_or(usize::MAX, Vec::len);
+        let (mut parents, mut queue) = (BTreeMap::<&str, &str>::new(), VecDeque::from([(first, 1)]));
         let found = 'search: loop {
-            let Some(node) = queue.pop_front() else { break None };
-            for next in graph[node].keys().filter(inside) {
+            let Some((node, length)) = queue.pop_front() else { break None };
+            if length >= limit {
+                break None;
+            }
+            for next in graph[node].keys().map(String::as_str).filter(|n| inside.contains(n)) {
                 if next == first {
                     break 'search Some(node);
                 }
-                if !parents.contains_key(next.as_str()) {
+                if !parents.contains_key(next) {
                     parents.insert(next, node);
-                    queue.push_back(next);
+                    queue.push_back((next, length + 1));
                 }
             }
         };
         let Some(last) = found else { continue };
         let mut cycle: Vec<&str> = std::iter::successors(Some(last), |n| parents.get(n).copied()).collect();
         cycle.reverse();
-        if best.as_ref().is_none_or(|b| cycle.len() < b.len()) {
-            best = Some(cycle);
+        let two = cycle.len() == 2;
+        best = Some(cycle);
+        // No loop between two nodes or more is shorter.
+        if two {
+            break;
         }
     }
     best.unwrap_or_default()

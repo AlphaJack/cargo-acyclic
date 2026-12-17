@@ -259,7 +259,8 @@ fn report(graph: &Graph, component: &[String]) -> String {
 
 /// The uses between the nodes of a cycle.
 fn edges_within(graph: &Graph, component: &[String]) -> Vec<(String, String)> {
-    let inside = |node: &String| component.contains(node);
+    let members: BTreeSet<&String> = component.iter().collect();
+    let inside = |node: &String| members.contains(node);
     let edges = component.iter().flat_map(|from| graph[from].keys().filter(|to| inside(to)).map(move |to| (from, to)));
     edges.map(|(from, to)| (from.clone(), to.clone())).collect()
 }

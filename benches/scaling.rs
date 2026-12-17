@@ -22,7 +22,11 @@ use std::{
 const SIZES: [usize; 3] = [32, 128, 512];
 /// The largest `k` in `cost ~ n^k` that a shape or a function may show. n log n fits under it. n^1.5 and n^2 do not.
 const MAX_EXPONENT: f64 = 1.3;
-/// A step this much steeper than [`MAX_EXPONENT`] stops a shape before its larger sizes.
+/// The largest `k` for a knot in which every module keeps a use in and out once others leave the search: each module's
+/// search then walks most of the knot. An exact shortest loop takes n searches of n uses at worst, and no known
+/// algorithm does better on a graph with few uses.
+const WORST_KNOT_EXPONENT: f64 = 2.2;
+/// A step this much steeper than its limit stops a shape before its larger sizes.
 const STOP_MARGIN: f64 = 0.5;
 /// The smallest share of the run, at the largest size, that a function must have to be judged. A function of a few
 /// hundred instructions can jump between sizes for reasons that do not grow with the input.
@@ -41,19 +45,24 @@ struct Shape {
     args: &'static [&'static str],
     /// 1 for a shape made of problems.
     exit: i32,
+    /// The largest `k` its cost and its functions may show.
+    limit: f64,
+    /// It runs at [`SIZES`] times this: a cost that shows only on large inputs needs them.
+    scale: usize,
 }
 
 /// A shape checked without settings.
 const fn checked(name: &'static str, files: fn(usize) -> Vec<(String, String)>, exit: i32) -> Shape {
-    Shape { name, files, settings: |_| String::new(), args: &[], exit }
+    Shape { name, files, settings: |_| String::new(), args: &[], exit, limit: MAX_EXPONENT, scale: 1 }
 }
 
-const SHAPES: [Shape; 10] = [
+const SHAPES: [Shape; 11] = [
     checked("one_file", one_file, 0),
     checked("many_modules", many_modules, 0),
     checked("many_targets", many_targets, 0),
     checked("module_knot", module_knot, 1),
     checked("module_pairs", module_pairs, 1),
+    Shape { limit: WORST_KNOT_EXPONENT, scale: 8, ..checked("skip_knot", skip_knot, 1) },
     checked("item_knot", item_knot, 1),
     checked("upcalls", upcalls, 1),
     Shape { settings: layers, ..checked("layers", many_modules, 0) },
@@ -86,6 +95,20 @@ fn many_modules(n: usize) -> Vec<(String, String)> {
 /// [`many_modules`] with the first product holding the last: one cycle of `n` modules.
 fn module_knot(n: usize) -> Vec<(String, String)> {
     modules(n, |i| Some(i.checked_sub(1).unwrap_or(n - 1)))
+}
+
+/// `n` modules in one cycle, each product holding those of the next two modules: no module leaves the search early.
+fn skip_knot(n: usize) -> Vec<(String, String)> {
+    let lib: String = (0..n).map(|i| format!("pub mod m{i};\n")).collect();
+    let modules = (0..n).map(|i| {
+        let (next, after) = ((i + 1) % n, (i + 2) % n);
+        let text = format!(
+            "pub struct Product{i} {{\n    pub next: Option<Box<crate::m{next}::Product{next}>>,\n    \
+             pub after: Option<Box<crate::m{after}::Product{after}>>,\n}}\n"
+        );
+        (format!("src/m{i}.rs"), text)
+    });
+    std::iter::once(("src/lib.rs".to_owned(), lib)).chain(modules).collect()
 }
 
 /// `n` modules in pairs whose products hold each other: `n / 2` cycles of two modules.
@@ -253,7 +276,7 @@ fn own(function: &str) -> bool {
 }
 
 /// Runs every shape at every size, a size at a time with its shapes side by side. A shape whose last step was steeper
-/// than [`MAX_EXPONENT`] and [`STOP_MARGIN`] skips the larger sizes.
+/// than its limit and [`STOP_MARGIN`] skips the larger sizes.
 fn counted() -> Vec<Vec<Result<Report, String>>> {
     let mut runs: Vec<Vec<Result<Report, String>>> = SHAPES.iter().map(|_| Vec::new()).collect();
     let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
@@ -262,15 +285,17 @@ fn counted() -> Vec<Vec<Result<Report, String>>> {
             .filter(|&k| {
                 let totals: Vec<Option<u64>> =
                     runs[k].iter().map_while(|r| r.as_ref().ok()).map(|r| Some(r.total)).collect();
-                totals.len() == runs[k].len() && steepest(&totals) <= MAX_EXPONENT + STOP_MARGIN
+                totals.len() == runs[k].len() && steepest(&totals) <= SHAPES[k].limit + STOP_MARGIN
             })
             .collect();
         // One run a core: each holds callgrind and a rust-analyzer, which together fill the memory of a small machine.
         for batch in going.chunks(cores) {
             let reports: Vec<(usize, Result<Report, String>)> = thread::scope(|scope| {
                 #[expect(clippy::needless_collect, reason = "every run starts before the first is joined")]
-                let threads: Vec<_> =
-                    batch.iter().map(|&k| (k, scope.spawn(move || instructions(&SHAPES[k], n)))).collect();
+                let threads: Vec<_> = batch
+                    .iter()
+                    .map(|&k| (k, scope.spawn(move || instructions(&SHAPES[k], n * SHAPES[k].scale))))
+                    .collect();
                 threads
                     .into_iter()
                     .map(|(k, t)| (k, t.join().unwrap_or_else(|_| Err("the run panicked".to_owned()))))
@@ -288,8 +313,8 @@ fn main() -> ExitCode {
     let runs = counted();
     // A row is a bench and its cells, or the error of the run above it.
     let mut rows: Vec<Result<[String; 5], String>> = Vec::new();
-    let row = |name: &str, k: String, minstr: String, result: &str| {
-        Ok([name.to_owned(), k, format!("{MAX_EXPONENT:.1}"), minstr, result.to_owned()])
+    let row = |name: &str, k: String, limit: f64, minstr: String, result: &str| {
+        Ok([name.to_owned(), k, format!("{limit:.1}"), minstr, result.to_owned()])
     };
     let mut failed = false;
     for (shape, runs) in SHAPES.iter().zip(&runs) {
@@ -301,12 +326,12 @@ fn main() -> ExitCode {
         let result = match (error, stopped) {
             (Some(_), _) => "error",
             (None, true) => "stopped",
-            (None, false) if k > MAX_EXPONENT => "FAIL",
+            (None, false) if k > shape.limit => "FAIL",
             (None, false) => "ok",
         };
-        failed |= stopped || k > MAX_EXPONENT;
+        failed |= stopped || k > shape.limit;
         let last = reports.last().map_or(0, |r| r.total);
-        rows.push(row(shape.name, format!("{k:.2}"), format!("{:.1}", float(last) / 1e6), result));
+        rows.push(row(shape.name, format!("{k:.2}"), shape.limit, format!("{:.1}", float(last) / 1e6), result));
         if let Some(why) = error {
             rows.push(Err(why.clone()));
         }
@@ -318,11 +343,12 @@ fn main() -> ExitCode {
             }
             let counts: Vec<Option<u64>> = reports.iter().map(|r| r.functions.get(function).copied()).collect();
             let k = steepest(&counts);
-            if k > MAX_EXPONENT {
+            if k > shape.limit {
                 failed = true;
                 rows.push(row(
                     &format!("  {function}"),
                     format!("{k:.2}"),
+                    shape.limit,
                     format!("{:.1}", float(count) / 1e6),
                     "FAIL",
                 ));

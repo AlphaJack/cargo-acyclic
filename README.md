@@ -56,5 +56,5 @@ The check fails if a setting names a module, a cycle or a call up that is no lon
 
 ## Internals
 
-- rust-analyzer indexes the workspace as [SCIP](https://github.com/sourcegraph/scip) into `target/acyclic`. The index has every feature and no tests.
+- rust-analyzer indexes the workspace as [SCIP](https://github.com/sourcegraph/scip) into `target/acyclic`. The index has every feature and no tests. A later run reuses it while no file of the workspace changes its size or modification time; `target` and `.git` do not count. On a terminal a line shows the seconds the index has taken and those left, judged by the last index.
 - syn tells function bodies from signatures. A module uses what its items name in their bodies too. An item uses only what its fields and signatures name, but not the signatures of its own inherent methods: `DraftOrder::place` returning a `PlacedOrder` is code, as in a body.

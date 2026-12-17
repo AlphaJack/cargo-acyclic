@@ -144,7 +144,7 @@ impl Found {
 pub(crate) fn check(mode: &Mode<'_>) -> Result<bool> {
     let metadata = edge::metadata()?;
     let (root, crates, config) = (PathBuf::from(&metadata.workspace_root), crates(&metadata), config(&metadata)?);
-    let index = edge::index(&root, &PathBuf::from(&metadata.target_directory).join("acyclic"), SETTINGS)?;
+    let index = edge::index(&root, metadata.target_directory.as_std_path(), SETTINGS)?;
     let mut sources: Vec<Vec<Document<String>>> = crates.iter().map(|_| Vec::new()).collect();
     let mut others = Vec::new();
     for document in documents(&index) {

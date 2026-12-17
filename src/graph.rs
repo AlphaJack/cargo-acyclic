@@ -278,42 +278,54 @@ pub(crate) fn shortest_cycle<'g>(graph: &'g Graph, component: &[String]) -> Vec<
     // The graph's own names, in its order: `cycles` sorts a component as the graph's keys are.
     let members: Vec<&'g str> =
         component.iter().filter_map(|n| graph.get_key_value(n.as_str())).map(|(n, _)| n.as_str()).collect();
-    let mut inside: BTreeSet<&str> = members.iter().copied().collect();
-    let uses = |node: &'g str| graph[node].keys().map(String::as_str);
-    // Each node's users, and how many nodes inside it uses and is used by.
-    let (mut users, mut degrees) = (BTreeMap::<&str, Vec<&str>>::new(), BTreeMap::<&str, (usize, usize)>::new());
-    for &from in &members {
-        for to in uses(from).filter(|n| inside.contains(n)) {
-            users.entry(to).or_default().push(from);
-            degrees.entry(from).or_default().0 += 1;
-            degrees.entry(to).or_default().1 += 1;
+    // Each node by its place in `members`: the searches index vectors and never look a name up.
+    let place: BTreeMap<&str, usize> = members.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+    let uses: Vec<Vec<usize>> =
+        members.iter().map(|n| graph[*n].keys().filter_map(|to| place.get(to.as_str()).copied()).collect()).collect();
+    let mut users = vec![Vec::new(); members.len()];
+    for (from, tos) in uses.iter().enumerate() {
+        for &to in tos {
+            users[to].push(from);
         }
     }
-    let mut best: Option<Vec<&str>> = None;
-    for &first in &members {
-        if !inside.contains(first) {
+    // How many nodes inside each node uses and is used by.
+    let mut out: Vec<usize> = uses.iter().map(Vec::len).collect();
+    let mut into: Vec<usize> = users.iter().map(Vec::len).collect();
+    let mut inside = vec![true; members.len()];
+    // A node's parent belongs to the search from `searched[node]`: no search clears what the one before left.
+    let (mut parents, mut searched) = (vec![0; members.len()], vec![usize::MAX; members.len()]);
+    let mut queue = VecDeque::new();
+    let mut best: Option<Vec<usize>> = None;
+    for first in 0..members.len() {
+        if !inside[first] {
             continue;
         }
         // A loop no shorter than the best one found is of no use: the search stops at its length.
         let limit = best.as_ref().map_or(usize::MAX, Vec::len);
-        let (mut parents, mut queue) = (BTreeMap::<&str, &str>::new(), VecDeque::from([(first, 1)]));
+        queue.clear();
+        queue.push_back((first, 1));
         let found = 'search: loop {
             let Some((node, length)) = queue.pop_front() else { break None };
             if length >= limit {
                 break None;
             }
-            for next in uses(node).filter(|n| inside.contains(n)) {
+            for &next in uses[node].iter().filter(|&&n| inside[n]) {
                 if next == first {
                     break 'search Some(node);
                 }
-                if !parents.contains_key(next) {
-                    parents.insert(next, node);
+                if searched[next] != first {
+                    (searched[next], parents[next]) = (first, node);
                     queue.push_back((next, length + 1));
                 }
             }
         };
         if let Some(last) = found {
-            let mut cycle: Vec<&str> = std::iter::successors(Some(last), |n| parents.get(n).copied()).collect();
+            let mut cycle = vec![last];
+            let mut node = last;
+            while node != first {
+                node = parents[node];
+                cycle.push(node);
+            }
             cycle.reverse();
             let two = cycle.len() == 2;
             best = Some(cycle);
@@ -326,26 +338,24 @@ pub(crate) fn shortest_cycle<'g>(graph: &'g Graph, component: &[String]) -> Vec<
         // node inside or is used by none: no loop goes through those. A ring is then one search, not one a node.
         let mut leaving = vec![first];
         while let Some(node) = leaving.pop() {
-            if !inside.remove(node) {
+            if !std::mem::replace(&mut inside[node], false) {
                 continue;
             }
-            for to in uses(node).filter(|n| inside.contains(n)) {
-                let degree = degrees.entry(to).or_default();
-                degree.1 -= 1;
-                if degree.1 == 0 {
+            for &to in uses[node].iter().filter(|&&n| inside[n]) {
+                into[to] -= 1;
+                if into[to] == 0 {
                     leaving.push(to);
                 }
             }
-            for &from in users.get(node).into_iter().flatten().filter(|n| inside.contains(*n)) {
-                let degree = degrees.entry(from).or_default();
-                degree.0 -= 1;
-                if degree.0 == 0 {
+            for &from in users[node].iter().filter(|&&n| inside[n]) {
+                out[from] -= 1;
+                if out[from] == 0 {
                     leaving.push(from);
                 }
             }
         }
     }
-    best.unwrap_or_default()
+    best.unwrap_or_default().into_iter().map(|n| members[n]).collect()
 }
 
 #[cfg(test)]

@@ -287,7 +287,9 @@ fn counted() -> Vec<Vec<Result<Report, String>>> {
 fn main() -> ExitCode {
     let runs = counted();
     let mut table = format!(
-        "k may be at most {MAX_EXPONENT}, {KNOT_EXPONENT} for a knot; stopped: a step was {STOP_MARGIN} steeper\n"
+        "k may be at most {MAX_EXPONENT}, {KNOT_EXPONENT} for a knot; stopped: a step was {STOP_MARGIN} steeper\n\n\
+         {:<13} {:<6} {:>9}  result\n",
+        "shape", "n^k", "Minstr"
     );
     let mut failed = false;
     for (shape, runs) in SHAPES.iter().zip(&runs) {
@@ -304,7 +306,7 @@ fn main() -> ExitCode {
         };
         failed |= stopped || k > shape.limit;
         let last = reports.last().map_or(0, |r| r.total);
-        writeln!(table, "{:<13} n^{k:.2} {:>9.1} Minstr  {result}", shape.name, float(last) / 1e6).ok();
+        writeln!(table, "{:<13} {k:<6.2} {:>9.1}  {result}", shape.name, float(last) / 1e6).ok();
         if let Some(why) = error {
             writeln!(table, "  {why}").ok();
         }

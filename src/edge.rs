@@ -21,11 +21,14 @@ pub(crate) fn metadata() -> Result<cargo_metadata::Metadata> {
 }
 
 /// rust-analyzer's SCIP index of the workspace at `root`, with `settings` as its configuration, kept in `target`'s
-/// `acyclic` folder. It is reused while every file under `root` keeps its size and modification time, as cargo
-/// decides what to rebuild. `target` and `.git` do not count.
+/// `acyclic` folder under a name of its own: workspaces may share `target`, as `CARGO_TARGET_DIR` makes them. It is
+/// reused while every file under `root` keeps its size and modification time, as cargo decides what to rebuild.
+/// `target` and `.git` do not count.
 #[expect(clippy::disallowed_methods, reason = "the edge runs rust-analyzer and keeps its files")]
 pub(crate) fn index(root: &Path, target: &Path, settings: &str) -> Result<Vec<u8>> {
-    let dir = target.join("acyclic");
+    let mut workspace = DefaultHasher::new();
+    root.hash(&mut workspace);
+    let dir = target.join("acyclic").join(format!("{:016x}", workspace.finish()));
     fs::create_dir_all(&dir)?;
     let (config, index, stamp) = (dir.join("config.json"), dir.join("index.scip"), dir.join("stamp"));
     let version = Command::new("rust-analyzer")

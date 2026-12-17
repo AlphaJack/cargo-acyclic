@@ -275,11 +275,14 @@ pub(crate) fn cycles(graph: &Graph) -> Vec<Vec<String>> {
 /// The shortest cycle among the nodes of `component`, as its nodes in order: the first one breadth-first search finds,
 /// so the same graph always gives the same cycle.
 pub(crate) fn shortest_cycle<'g>(graph: &'g Graph, component: &[String]) -> Vec<&'g str> {
-    let mut inside: BTreeSet<&str> = component.iter().map(String::as_str).collect();
+    // The graph's own names, in its order: `cycles` sorts a component as the graph's keys are.
+    let members: Vec<&'g str> =
+        component.iter().filter_map(|n| graph.get_key_value(n.as_str())).map(|(n, _)| n.as_str()).collect();
+    let mut inside: BTreeSet<&str> = members.iter().copied().collect();
     let uses = |node: &'g str| graph[node].keys().map(String::as_str);
     // Each node's users, and how many nodes inside it uses and is used by.
     let (mut users, mut degrees) = (BTreeMap::<&str, Vec<&str>>::new(), BTreeMap::<&str, (usize, usize)>::new());
-    for from in graph.keys().map(String::as_str).filter(|n| inside.contains(n)) {
+    for &from in &members {
         for to in uses(from).filter(|n| inside.contains(n)) {
             users.entry(to).or_default().push(from);
             degrees.entry(from).or_default().0 += 1;
@@ -287,7 +290,7 @@ pub(crate) fn shortest_cycle<'g>(graph: &'g Graph, component: &[String]) -> Vec<
         }
     }
     let mut best: Option<Vec<&str>> = None;
-    for first in graph.keys().map(String::as_str) {
+    for &first in &members {
         if !inside.contains(first) {
             continue;
         }
@@ -361,6 +364,12 @@ mod tests {
     fn mutual_uses_are_a_cycle() {
         let found = cycles(&graph(&[("a", "b"), ("b", "a"), ("c", "a"), ("b", "d")]));
         assert_eq!(found, [["a", "b"]]);
+    }
+
+    #[test]
+    fn a_knot_keeps_its_shortest_loop_after_the_first_search() {
+        let knot = graph(&[("a", "b"), ("b", "c"), ("c", "d"), ("d", "e"), ("e", "f"), ("f", "a"), ("d", "b")]);
+        assert_eq!(shortest_cycle(&knot, &cycles(&knot)[0]), ["b", "c", "d"]);
     }
 
     #[test]

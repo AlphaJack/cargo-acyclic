@@ -48,11 +48,12 @@ const fn checked(name: &'static str, files: fn(usize) -> Vec<(String, String)>, 
     Shape { name, files, settings: |_| String::new(), args: &[], exit }
 }
 
-const SHAPES: [Shape; 9] = [
+const SHAPES: [Shape; 10] = [
     checked("one_file", one_file, 0),
     checked("many_modules", many_modules, 0),
     checked("many_targets", many_targets, 0),
     checked("module_knot", module_knot, 1),
+    checked("module_pairs", module_pairs, 1),
     checked("item_knot", item_knot, 1),
     checked("upcalls", upcalls, 1),
     Shape { settings: layers, ..checked("layers", many_modules, 0) },
@@ -85,6 +86,11 @@ fn many_modules(n: usize) -> Vec<(String, String)> {
 /// [`many_modules`] with the first product holding the last: one cycle of `n` modules.
 fn module_knot(n: usize) -> Vec<(String, String)> {
     modules(n, |i| Some(i.checked_sub(1).unwrap_or(n - 1)))
+}
+
+/// `n` modules in pairs whose products hold each other: `n / 2` cycles of two modules.
+fn module_pairs(n: usize) -> Vec<(String, String)> {
+    modules(n, |i| Some(i ^ 1))
 }
 
 /// `n` modules of one product each, product `i` holding the one of the module `before(i)`.
@@ -280,11 +286,11 @@ fn counted() -> Vec<Vec<Result<Report, String>>> {
 
 fn main() -> ExitCode {
     let runs = counted();
-    // The name comes last: a function's is long.
-    let row = |k: &str, limit: &str, minstr: &str, result: &str, name: &str| {
-        format!("{k:>5} {limit:>5} {minstr:>9}  {result:<7}  {name}\n")
+    // A row is a bench and its cells, or the error of the run above it.
+    let mut rows: Vec<Result<[String; 5], String>> = Vec::new();
+    let row = |name: &str, k: String, minstr: String, result: &str| {
+        Ok([name.to_owned(), k, format!("{MAX_EXPONENT:.1}"), minstr, result.to_owned()])
     };
-    let mut table = row("n^k", "max", "Minstr", "result", "shape or its function");
     let mut failed = false;
     for (shape, runs) in SHAPES.iter().zip(&runs) {
         let reports: Vec<&Report> = runs.iter().map_while(|r| r.as_ref().ok()).collect();
@@ -300,10 +306,9 @@ fn main() -> ExitCode {
         };
         failed |= stopped || k > MAX_EXPONENT;
         let last = reports.last().map_or(0, |r| r.total);
-        let (k, limit, minstr) = (format!("{k:.2}"), format!("{MAX_EXPONENT:.1}"), format!("{:.1}", float(last) / 1e6));
-        table += &row(&k, &limit, &minstr, result, shape.name);
+        rows.push(row(shape.name, format!("{k:.2}"), format!("{:.1}", float(last) / 1e6), result));
         if let Some(why) = error {
-            table += &format!("{why}\n");
+            rows.push(Err(why.clone()));
         }
         let Some(largest) = reports.last() else { continue };
         for (function, &count) in &largest.functions {
@@ -315,12 +320,23 @@ fn main() -> ExitCode {
             let k = steepest(&counts);
             if k > MAX_EXPONENT {
                 failed = true;
-                let (k, minstr) = (format!("{k:.2}"), format!("{:.1}", float(count) / 1e6));
-                table += &row(&k, &limit, &minstr, "FAIL", &format!("  {function}"));
+                rows.push(row(
+                    &format!("  {function}"),
+                    format!("{k:.2}"),
+                    format!("{:.1}", float(count) / 1e6),
+                    "FAIL",
+                ));
             }
         }
     }
-    print!("{table}");
+    let width = rows.iter().flatten().map(|[name, ..]| name.len()).max().unwrap_or_default();
+    println!("{:<width$} {:>5} {:>5} {:>9}  result", "bench", "n^k", "max", "Minstr");
+    for row in rows {
+        match row {
+            Ok([name, k, max, minstr, result]) => println!("{name:<width$} {k:>5} {max:>5} {minstr:>9}  {result}"),
+            Err(why) => println!("{why}"),
+        }
+    }
     if failed {
         return ExitCode::FAILURE;
     }

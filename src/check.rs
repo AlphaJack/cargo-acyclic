@@ -2,9 +2,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt,
     path::{Path, PathBuf},
 };
 
+use anstyle::{AnsiColor, Style};
 use anyhow::{Context, Result, bail};
 use cargo_metadata::{Metadata, Target, TargetKind};
 
@@ -94,7 +96,7 @@ impl Found {
             let allowed = allow.iter().enumerate().find(to).map(|(i, _)| i);
             allowed.inspect(|i| _ = self.allowed.insert(*i)).is_none()
         });
-        self.upcalls.extend(upcalls.iter().map(|u| format!("  {} -> {} ({})", u.caller, u.callee, u.at)));
+        self.upcalls.extend(upcalls.iter().map(|u| line(&u.caller, &u.callee, &u.at)));
         self.problems.upcalls.extend(upcalls.into_iter().map(|u| u.modules));
         self.modules.extend(module_graph);
         self.uses.extend(uses);
@@ -105,36 +107,43 @@ impl Found {
         // Cycles apart by a blank line, under one heading for every crate.
         let cycles = [("modules", &self.module_cycles), ("items", &self.item_cycles)];
         for (what, reports) in cycles.into_iter().filter(|(_, r)| !r.is_empty()) {
-            self.failures.push(format!("{what} that depend on each other:\n{}", reports.join("\n\n")));
+            self.failures.push(format!(
+                "{}\n{}",
+                heading(&format!("{what} that depend on each other")),
+                reports.join("\n\n")
+            ));
         }
         if !self.upcalls.is_empty() {
             let lines = self.upcalls.join("\n");
-            self.failures.push(format!("functions that call their module's ancestors' free functions:\n{lines}"));
+            let what = heading("functions that call their module's ancestors' free functions");
+            self.failures.push(format!("{what}\n{lines}"));
         }
         let later = violations(&self.uses, &config.layers);
         if !later.is_empty() {
-            let lines: Vec<String> = later.iter().map(|v| format!("  {} -> {} ({})", v.from, v.to, v.uses)).collect();
-            self.failures.push(format!("modules that use a later layer:\n{}", lines.join("\n")));
+            let lines: Vec<String> = later.iter().map(|v| line(v.from, v.to, &v.uses)).collect();
+            self.failures.push(format!("{}\n{}", heading("modules that use a later layer"), lines.join("\n")));
         }
         let later: Vec<(String, String)> = later.iter().map(|v| (v.from.to_owned(), v.to.to_owned())).collect();
         self.problems.layers.extend(later);
         let gone = unknown(&config.layers, &self.modules);
         if !gone.is_empty() {
-            self.failures
-                .push(format!("layers that name no module; fix the acyclic settings:\n  {}", gone.join("\n  ")));
+            let gone: Vec<String> = gone.iter().map(|g| format!("  {NAME}{g}{NAME:#}")).collect();
+            let what = heading("layers that name no module; fix the acyclic settings");
+            self.failures.push(format!("{what}\n{}", gone.join("\n")));
         }
         let (mut cycles, mut calls) = (Vec::new(), Vec::new());
         for (_, allowed) in config.allow.iter().enumerate().filter(|(i, _)| !self.allowed.contains(i)) {
             match allowed {
-                Allowed::Cycle(a) => cycles.push(format!("  {} ({})", a.cycle.join(", "), a.reason)),
-                Allowed::CallsUp(a) => calls.push(format!("  {} ({})", a.calls_up_to, a.reason)),
+                Allowed::Cycle(a) => cycles.push(setting(&a.cycle.join(", "), &a.reason)),
+                Allowed::CallsUp(a) => calls.push(setting(&a.calls_up_to, &a.reason)),
             }
         }
         for (what, stale) in [("cycles that are no longer cycles", cycles), ("calls up that no function makes", calls)]
         {
             if !stale.is_empty() {
                 let stale = stale.join("\n");
-                self.failures.push(format!("allowed {what}; remove them from the acyclic settings:\n{stale}"));
+                let what = heading(&format!("allowed {what}; remove them from the acyclic settings"));
+                self.failures.push(format!("{what}\n{stale}"));
             }
         }
     }
@@ -185,24 +194,62 @@ pub(crate) fn check(mode: &Mode<'_>) -> Result<bool> {
         // Only the chart, which draws what is wrong, and its report as comments.
         Mode::Mermaid(start) => {
             found.problems.report = found.failures;
-            print!("{}", flowchart(&found.modules, &found.problems, start));
+            anstream::print!("{}", flowchart(&found.modules, &found.problems, start));
         }
         Mode::Check if clean => {
-            let names: Vec<&str> = crates.iter().map(|k| k.name.as_str()).collect();
-            let names = names.join(", ");
-            println!("in {names}: no cycles between modules or items, no calls up, layers in order");
+            anstream::println!(
+                "in {}: {PASSED}no cycles between modules or items, no calls up, layers in order{PASSED:#}",
+                checked(&crates)
+            );
         }
-        Mode::Check => eprintln!("{}", found.failures.join("\n\n")),
+        Mode::Check => anstream::eprintln!("{}", found.failures.join("\n\n")),
     }
     Ok(clean)
 }
+
+/// A heading of the report: a kind of problem.
+const PROBLEM: Style = AnsiColor::Red.on_default().bold();
+/// A module, an item or a setting that a problem names.
+const NAME: Style = Style::new().bold();
+/// Where a problem is, or why a setting allows it.
+const PLACE: Style = Style::new().dimmed();
+/// The verdict of a check that finds nothing.
+const PASSED: Style = AnsiColor::Green.on_default().bold();
+
+fn heading(what: &str) -> String {
+    format!("{PROBLEM}{what}:{PROBLEM:#}")
+}
+
+/// A line of the report: `from` uses `to` at `at`.
+fn line(from: &str, to: &str, at: &impl fmt::Display) -> String {
+    format!("  {NAME}{from}{NAME:#} -> {NAME}{to}{NAME:#} {PLACE}({at}){PLACE:#}")
+}
+
+/// A line of the report on a setting, with its reason.
+fn setting(what: &str, reason: &str) -> String {
+    format!("  {NAME}{what}{NAME:#} {PLACE}({reason}){PLACE:#}")
+}
+
+/// What a check that finds nothing went over: the targets by name, or as a count when there are more than
+/// [`NAMED_TARGETS`].
+fn checked(crates: &[Crate]) -> String {
+    if crates.len() <= NAMED_TARGETS {
+        let names: Vec<&str> = crates.iter().map(|k| k.name.as_str()).collect();
+        return names.join(", ");
+    }
+    let packages = crates.iter().map(|k| &k.package).collect::<BTreeSet<_>>().len();
+    let plural = if packages == 1 { "" } else { "s" };
+    format!("{} targets of {packages} package{plural}", crates.len())
+}
+
+/// The most targets a check that finds nothing names.
+const NAMED_TARGETS: usize = 5;
 
 /// A cycle's shortest loop, each use with where it first happens, and the rest of its knot.
 fn report(graph: &Graph, component: &[String]) -> String {
     let cycle = shortest_cycle(graph, component);
     let next = cycle.iter().cycle().skip(1);
-    let mut lines: Vec<String> =
-        cycle.iter().zip(next).map(|(from, to)| format!("  {from} -> {to} ({})", graph[*from][*to])).collect();
+    let mut lines: Vec<String> = cycle.iter().zip(next).map(|(from, to)| line(from, to, &graph[*from][*to])).collect();
     let rest: Vec<&str> = component.iter().map(String::as_str).filter(|c| !cycle.contains(c)).collect();
     if !rest.is_empty() {
         lines.push(format!("  and in the same knot: {}", rest.join(", ")));

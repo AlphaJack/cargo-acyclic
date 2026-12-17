@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.2.1](https://github.com/AlphaJack/cargo-acyclic/compare/v0.2.0...v0.2.1) - 2026-12-17
+
+### Added
+
+#### Check
+
+- Count the targets of a clean check and color the report on a terminal ([#19](https://github.com/AlphaJack/cargo-acyclic/pull/19))
+- Reuse the index while no file changes, and count down while it builds ([#15](https://github.com/AlphaJack/cargo-acyclic/pull/15))
+
+### Fixed
+
+#### Check
+
+- Keep an index for each workspace that shares a target folder ([#20](https://github.com/AlphaJack/cargo-acyclic/pull/20))
+
+### Optimized
+
+#### Check
+
+- Search a knot by index, and bench its worst case ([#22](https://github.com/AlphaJack/cargo-acyclic/pull/22))
+- Find a knot's shortest loop without scanning lists, and bench every part of the check ([#21](https://github.com/AlphaJack/cargo-acyclic/pull/21))
+- Find the item around each place by binary search, and add a scaling bench ([#16](https://github.com/AlphaJack/cargo-acyclic/pull/16))
+
 ## [0.2.0](https://github.com/AlphaJack/cargo-acyclic/compare/v0.1.0...v0.2.0) - 2026-12-11
 
 ### Added

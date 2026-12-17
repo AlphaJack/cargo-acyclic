@@ -300,8 +300,7 @@ fn main() -> ExitCode {
         };
         failed |= stopped || k > MAX_EXPONENT;
         let last = reports.last().map_or(0, |r| r.total);
-        let (k, limit, minstr) =
-            (format!("{k:.2}"), format!("{:.1}", MAX_EXPONENT), format!("{:.1}", float(last) / 1e6));
+        let (k, limit, minstr) = (format!("{k:.2}"), format!("{MAX_EXPONENT:.1}"), format!("{:.1}", float(last) / 1e6));
         table += &row(&k, &limit, &minstr, result, shape.name);
         if let Some(why) = error {
             table += &format!("{why}\n");

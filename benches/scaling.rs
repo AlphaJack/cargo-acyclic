@@ -22,7 +22,11 @@ use std::{
 const SIZES: [usize; 3] = [32, 128, 512];
 /// The largest `k` in `cost ~ n^k` that a shape or a function may show. n log n fits under it. n^1.5 and n^2 do not.
 const MAX_EXPONENT: f64 = 1.3;
-/// A step this much steeper than [`MAX_EXPONENT`] stops a shape before its larger sizes.
+/// The largest `k` for a knot whose modules stay on loops while others leave the search: each module's search then
+/// walks half the knot. An exact shortest loop takes n searches of n uses at worst, and no known
+/// algorithm does better on a graph with few uses.
+const WORST_KNOT_EXPONENT: f64 = 2.2;
+/// A step this much steeper than its limit stops a shape before its larger sizes.
 const STOP_MARGIN: f64 = 0.5;
 /// The smallest share of the run, at the largest size, that a function must have to be judged. A function of a few
 /// hundred instructions can jump between sizes for reasons that do not grow with the input.
@@ -41,19 +45,24 @@ struct Shape {
     args: &'static [&'static str],
     /// 1 for a shape made of problems.
     exit: i32,
+    /// The largest `k` its cost and its functions may show.
+    limit: f64,
+    /// It runs at [`SIZES`] times this: a cost that shows only on large inputs needs them.
+    scale: usize,
 }
 
 /// A shape checked without settings.
 const fn checked(name: &'static str, files: fn(usize) -> Vec<(String, String)>, exit: i32) -> Shape {
-    Shape { name, files, settings: |_| String::new(), args: &[], exit }
+    Shape { name, files, settings: |_| String::new(), args: &[], exit, limit: MAX_EXPONENT, scale: 1 }
 }
 
-const SHAPES: [Shape; 10] = [
+const SHAPES: [Shape; 11] = [
     checked("one_file", one_file, 0),
     checked("many_modules", many_modules, 0),
     checked("many_targets", many_targets, 0),
     checked("module_knot", module_knot, 1),
     checked("module_pairs", module_pairs, 1),
+    Shape { limit: WORST_KNOT_EXPONENT, scale: 2, ..checked("hub_knot", hub_knot, 1) },
     checked("item_knot", item_knot, 1),
     checked("upcalls", upcalls, 1),
     Shape { settings: layers, ..checked("layers", many_modules, 0) },
@@ -86,6 +95,30 @@ fn many_modules(n: usize) -> Vec<(String, String)> {
 /// [`many_modules`] with the first product holding the last: one cycle of `n` modules.
 fn module_knot(n: usize) -> Vec<(String, String)> {
     modules(n, |i| Some(i.checked_sub(1).unwrap_or(n - 1)))
+}
+
+/// `n` modules around two hubs: hub `a` holds every `p` product, each `p` hub `b`, hub `b` every `q` product and each
+/// `q` hub `a`. Every loop runs through both hubs, whose names come last, so each `p` module's search walks every `q`
+/// module, and its leaving breaks no other loop.
+fn hub_knot(n: usize) -> Vec<(String, String)> {
+    let half = n / 2 - 1;
+    let hub = |side: char| {
+        let fields: String =
+            (0..half).map(|i| format!("    pub {side}{i}: Option<Box<crate::{side}{i}::Product>>,\n")).collect();
+        format!("pub struct Hub {{\n{fields}}}\n")
+    };
+    let product = |hub: &str| format!("pub struct Product {{\n    pub hub: Option<Box<crate::{hub}::Hub>>,\n}}\n");
+    let lib: String = (0..half).map(|i| format!("pub mod p{i};\npub mod q{i};\n")).collect();
+    let mut files = vec![
+        ("src/lib.rs".to_owned(), format!("pub mod zz_a;\npub mod zz_b;\n{lib}")),
+        ("src/zz_a.rs".to_owned(), hub('p')),
+        ("src/zz_b.rs".to_owned(), hub('q')),
+    ];
+    for i in 0..half {
+        files.push((format!("src/p{i}.rs"), product("zz_b")));
+        files.push((format!("src/q{i}.rs"), product("zz_a")));
+    }
+    files
 }
 
 /// `n` modules in pairs whose products hold each other: `n / 2` cycles of two modules.
@@ -247,96 +280,103 @@ fn steepest(counts: &[Option<u64>]) -> f64 {
     points.windows(2).filter(|p| p[0].1 > 0.0 && p[1].1 > 0.0).map(|p| exponent(p[0], p[1])).fold(0.0, f64::max)
 }
 
-/// Does `function` belong to cargo-acyclic? A trait method of one of its types looks like `<cargo_acyclic::...>`.
-fn own(function: &str) -> bool {
-    function.strip_prefix('<').unwrap_or(function).starts_with("cargo_acyclic::")
+/// The name of `function` without its crate, if it belongs to cargo-acyclic. A trait method of one of its types looks
+/// like `<cargo_acyclic::...>`.
+fn own(function: &str) -> Option<String> {
+    match function.strip_prefix('<') {
+        Some(inner) => inner.strip_prefix("cargo_acyclic::").map(|name| format!("<{name}")),
+        None => function.strip_prefix("cargo_acyclic::").map(str::to_owned),
+    }
 }
 
-/// Runs every shape at every size, a size at a time with its shapes side by side. A shape whose last step was steeper
-/// than [`MAX_EXPONENT`] and [`STOP_MARGIN`] skips the larger sizes.
-fn counted() -> Vec<Vec<Result<Report, String>>> {
-    let mut runs: Vec<Vec<Result<Report, String>>> = SHAPES.iter().map(|_| Vec::new()).collect();
-    let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
+/// Runs `shape` at every size, smallest first. A step steeper than its limit and [`STOP_MARGIN`] skips the larger sizes,
+/// and an error ends the runs.
+fn counted(shape: &Shape) -> Vec<Result<Report, String>> {
+    let mut runs: Vec<Result<Report, String>> = Vec::new();
     for n in SIZES {
-        let going: Vec<usize> = (0..SHAPES.len())
-            .filter(|&k| {
-                let totals: Vec<Option<u64>> =
-                    runs[k].iter().map_while(|r| r.as_ref().ok()).map(|r| Some(r.total)).collect();
-                totals.len() == runs[k].len() && steepest(&totals) <= MAX_EXPONENT + STOP_MARGIN
-            })
-            .collect();
-        // One run a core: each holds callgrind and a rust-analyzer, which together fill the memory of a small machine.
-        for batch in going.chunks(cores) {
-            let reports: Vec<(usize, Result<Report, String>)> = thread::scope(|scope| {
-                #[expect(clippy::needless_collect, reason = "every run starts before the first is joined")]
-                let threads: Vec<_> =
-                    batch.iter().map(|&k| (k, scope.spawn(move || instructions(&SHAPES[k], n)))).collect();
-                threads
-                    .into_iter()
-                    .map(|(k, t)| (k, t.join().unwrap_or_else(|_| Err("the run panicked".to_owned()))))
-                    .collect()
-            });
-            for (k, report) in reports {
-                runs[k].push(report);
-            }
+        let totals: Vec<Option<u64>> = runs.iter().map(|r| r.as_ref().ok().map(|r| r.total)).collect();
+        if steepest(&totals) > shape.limit + STOP_MARGIN {
+            break;
+        }
+        let run = instructions(shape, n * shape.scale);
+        let error = run.is_err();
+        runs.push(run);
+        if error {
+            break;
         }
     }
     runs
 }
 
-fn main() -> ExitCode {
-    let runs = counted();
-    // A row is a bench and its cells, or the error of the run above it.
-    let mut rows: Vec<Result<[String; 5], String>> = Vec::new();
-    let row = |name: &str, k: String, minstr: String, result: &str| {
-        Ok([name.to_owned(), k, format!("{MAX_EXPONENT:.1}"), minstr, result.to_owned()])
+/// The longest name a row lines up: a longer function name pushes the rest of its row right.
+const NAME_WIDTH: usize = 30;
+
+/// The rows of `shape`: its own, an error if a run failed, and each of its functions over its limit. And whether any
+/// of them failed.
+fn rows(shape: &Shape, runs: &[Result<Report, String>]) -> (Vec<String>, bool) {
+    let row = |name: &str, k: f64, minstr: u64, result: &str| {
+        format!("{name:<NAME_WIDTH$} {k:>5.2} {:>5.1} {:>9.1}  {result}", shape.limit, float(minstr) / 1e6)
     };
+    let reports: Vec<&Report> = runs.iter().map_while(|r| r.as_ref().ok()).collect();
+    let error = runs.iter().find_map(|r| r.as_ref().err());
+    let totals: Vec<Option<u64>> = reports.iter().map(|r| Some(r.total)).collect();
+    let k = steepest(&totals);
+    let stopped = reports.len() < SIZES.len();
+    let result = match (error, stopped) {
+        (Some(_), _) => "error",
+        (None, true) => "stopped",
+        (None, false) if k > shape.limit => "FAIL",
+        (None, false) => "ok",
+    };
+    let mut failed = stopped || k > shape.limit;
+    let mut lines = vec![row(shape.name, k, reports.last().map_or(0, |r| r.total), result)];
+    lines.extend(error.cloned());
+    let Some(largest) = reports.last() else { return (lines, failed) };
+    for (function, &count) in &largest.functions {
+        let share = float(count) / float(largest.total.max(1));
+        let Some(name) = own(function) else { continue };
+        if share < FLOOR {
+            continue;
+        }
+        let counts: Vec<Option<u64>> = reports.iter().map(|r| r.functions.get(function).copied()).collect();
+        let k = steepest(&counts);
+        if k > shape.limit {
+            failed = true;
+            lines.push(row(&format!("  {name}"), k, count, "FAIL"));
+        }
+    }
+    (lines, failed)
+}
+
+/// Runs the shapes, a shape a core, and prints each one's rows as soon as its last run ends.
+fn main() -> ExitCode {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+    // One run a core: each holds callgrind and a rust-analyzer, which together fill the memory of a small machine.
+    let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let next = AtomicUsize::new(0);
+    let (sender, finished) = mpsc::channel();
+    println!("{:<NAME_WIDTH$} {:>5} {:>5} {:>9}  result", "bench", "n^k", "max", "Minstr");
     let mut failed = false;
-    for (shape, runs) in SHAPES.iter().zip(&runs) {
-        let reports: Vec<&Report> = runs.iter().map_while(|r| r.as_ref().ok()).collect();
-        let error = runs.iter().find_map(|r| r.as_ref().err());
-        let totals: Vec<Option<u64>> = reports.iter().map(|r| Some(r.total)).collect();
-        let k = steepest(&totals);
-        let stopped = reports.len() < SIZES.len();
-        let result = match (error, stopped) {
-            (Some(_), _) => "error",
-            (None, true) => "stopped",
-            (None, false) if k > MAX_EXPONENT => "FAIL",
-            (None, false) => "ok",
-        };
-        failed |= stopped || k > MAX_EXPONENT;
-        let last = reports.last().map_or(0, |r| r.total);
-        rows.push(row(shape.name, format!("{k:.2}"), format!("{:.1}", float(last) / 1e6), result));
-        if let Some(why) = error {
-            rows.push(Err(why.clone()));
+    thread::scope(|scope| {
+        for _ in 0..cores.min(SHAPES.len()) {
+            let (next, sender) = (&next, sender.clone());
+            scope.spawn(move || {
+                while let Some(shape) = SHAPES.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    sender.send(rows(shape, &counted(shape))).ok();
+                }
+            });
         }
-        let Some(largest) = reports.last() else { continue };
-        for (function, &count) in &largest.functions {
-            let share = float(count) / float(largest.total.max(1));
-            if share < FLOOR || !own(function) {
-                continue;
-            }
-            let counts: Vec<Option<u64>> = reports.iter().map(|r| r.functions.get(function).copied()).collect();
-            let k = steepest(&counts);
-            if k > MAX_EXPONENT {
-                failed = true;
-                rows.push(row(
-                    &format!("  {function}"),
-                    format!("{k:.2}"),
-                    format!("{:.1}", float(count) / 1e6),
-                    "FAIL",
-                ));
+        drop(sender);
+        for (lines, over) in finished {
+            failed |= over;
+            for line in lines {
+                println!("{line}");
             }
         }
-    }
-    let width = rows.iter().flatten().map(|[name, ..]| name.len()).max().unwrap_or_default();
-    println!("{:<width$} {:>5} {:>5} {:>9}  result", "bench", "n^k", "max", "Minstr");
-    for row in rows {
-        match row {
-            Ok([name, k, max, minstr, result]) => println!("{name:<width$} {k:>5} {max:>5} {minstr:>9}  {result}"),
-            Err(why) => println!("{why}"),
-        }
-    }
+    });
     if failed {
         return ExitCode::FAILURE;
     }

@@ -119,7 +119,6 @@ jobs:
   # Fails when the cost of a shape of workspace, or of one of cargo-acyclic's functions, grows faster than n^1.3. It
   # counts instructions under callgrind, so its counts are the same on every run: `benches/scaling.rs`.
   bench:
-    name: bench (scaling)
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository

@@ -250,7 +250,8 @@ fn report(graph: &Graph, component: &[String]) -> String {
     let cycle = shortest_cycle(graph, component);
     let next = cycle.iter().cycle().skip(1);
     let mut lines: Vec<String> = cycle.iter().zip(next).map(|(from, to)| line(from, to, &graph[*from][*to])).collect();
-    let rest: Vec<&str> = component.iter().map(String::as_str).filter(|c| !cycle.contains(c)).collect();
+    let looped: BTreeSet<&str> = cycle.iter().copied().collect();
+    let rest: Vec<&str> = component.iter().map(String::as_str).filter(|c| !looped.contains(c)).collect();
     if !rest.is_empty() {
         lines.push(format!("  and in the same knot: {}", rest.join(", ")));
     }

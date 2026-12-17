@@ -1,5 +1,7 @@
 //! Layers: a module on a layer may use the modules of the layers before it, never those of a layer after it.
 
+use std::collections::BTreeMap;
+
 use crate::{
     config::Layer,
     graph::{Graph, Uses},
@@ -13,23 +15,25 @@ pub(crate) struct Violation<'g> {
     pub(crate) uses: &'g Uses,
 }
 
-/// Whether `module` is `listed` or below it.
-fn below(module: &str, listed: &str) -> bool {
-    module.strip_prefix(listed).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"))
+/// Each listed module and its layer. A module listed on two layers counts on the later one.
+fn listed(layers: &[Layer]) -> BTreeMap<&str, usize> {
+    layers.iter().enumerate().flat_map(|(i, l)| l.modules().iter().map(move |m| (m.as_str(), i))).collect()
 }
 
-/// The layer of `module`: that of the closest listed module it is or is below.
-fn layer(module: &str, layers: &[Layer]) -> Option<usize> {
-    let listed = layers.iter().enumerate().flat_map(|(i, l)| l.modules().iter().map(move |m| (i, m)));
-    listed.filter(|(_, m)| below(module, m)).max_by_key(|(_, m)| m.len()).map(|(i, _)| i)
+/// The layer of `module`: that of the closest [`listed`] module it is or is below.
+fn layer(module: &str, listed: &BTreeMap<&str, usize>) -> Option<usize> {
+    let mut parents = std::iter::successors(Some(module), |m| m.rsplit_once("::").map(|(parent, _)| parent));
+    parents.find_map(|m| listed.get(m).copied())
 }
 
 /// Each use, between any two modules, of a module on a later layer.
 pub(crate) fn violations<'g>(uses: &'g Graph, layers: &[Layer]) -> Vec<Violation<'g>> {
+    let listed = listed(layers);
+    let layer = |module| layer(module, &listed);
     let pairs =
         uses.iter().flat_map(|(from, tos)| tos.iter().map(move |(to, uses)| (from.as_str(), to.as_str(), uses)));
     pairs
-        .filter(|(from, to, _)| matches!((layer(from, layers), layer(to, layers)), (Some(a), Some(b)) if a < b))
+        .filter(|(from, to, _)| matches!((layer(from), layer(to)), (Some(a), Some(b)) if a < b))
         .map(|(from, to, uses)| Violation { from, to, uses })
         .collect()
 }
@@ -69,9 +73,9 @@ mod tests {
     #[test]
     fn the_closest_listed_module_decides() {
         let layers = [Layer::One("shop::emit::text".into()), Layer::One("shop::emit".into())];
-        assert_eq!(layer("shop::emit::text::escape", &layers), Some(0));
-        assert_eq!(layer("shop::emit::rust", &layers), Some(1));
-        assert_eq!(layer("shop::emitter", &layers), None);
+        assert_eq!(layer("shop::emit::text::escape", &listed(&layers)), Some(0));
+        assert_eq!(layer("shop::emit::rust", &listed(&layers)), Some(1));
+        assert_eq!(layer("shop::emitter", &listed(&layers)), None);
     }
 
     #[test]

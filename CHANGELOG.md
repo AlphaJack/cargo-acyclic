@@ -15,7 +15,7 @@
 
 - Keep an index for each workspace that shares a target folder ([#20](https://github.com/AlphaJack/cargo-acyclic/pull/20))
 
-### Performance
+### Optimized
 
 #### Check
 

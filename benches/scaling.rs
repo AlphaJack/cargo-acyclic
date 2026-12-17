@@ -22,8 +22,8 @@ use std::{
 const SIZES: [usize; 3] = [32, 128, 512];
 /// The largest `k` in `cost ~ n^k` that a shape or a function may show. n log n fits under it. n^1.5 and n^2 do not.
 const MAX_EXPONENT: f64 = 1.3;
-/// The largest `k` for a knot in which every module keeps a use in and out once others leave the search: each module's
-/// search then walks most of the knot. An exact shortest loop takes n searches of n uses at worst, and no known
+/// The largest `k` for a knot whose modules stay on loops while others leave the search: each module's search then
+/// walks half the knot. An exact shortest loop takes n searches of n uses at worst, and no known
 /// algorithm does better on a graph with few uses.
 const WORST_KNOT_EXPONENT: f64 = 2.2;
 /// A step this much steeper than its limit stops a shape before its larger sizes.
@@ -62,7 +62,7 @@ const SHAPES: [Shape; 11] = [
     checked("many_targets", many_targets, 0),
     checked("module_knot", module_knot, 1),
     checked("module_pairs", module_pairs, 1),
-    Shape { limit: WORST_KNOT_EXPONENT, scale: 8, ..checked("skip_knot", skip_knot, 1) },
+    Shape { limit: WORST_KNOT_EXPONENT, scale: 4, ..checked("hub_knot", hub_knot, 1) },
     checked("item_knot", item_knot, 1),
     checked("upcalls", upcalls, 1),
     Shape { settings: layers, ..checked("layers", many_modules, 0) },
@@ -97,18 +97,28 @@ fn module_knot(n: usize) -> Vec<(String, String)> {
     modules(n, |i| Some(i.checked_sub(1).unwrap_or(n - 1)))
 }
 
-/// `n` modules in one cycle, each product holding those of the next two modules: no module leaves the search early.
-fn skip_knot(n: usize) -> Vec<(String, String)> {
-    let lib: String = (0..n).map(|i| format!("pub mod m{i};\n")).collect();
-    let modules = (0..n).map(|i| {
-        let (next, after) = ((i + 1) % n, (i + 2) % n);
-        let text = format!(
-            "pub struct Product{i} {{\n    pub next: Option<Box<crate::m{next}::Product{next}>>,\n    \
-             pub after: Option<Box<crate::m{after}::Product{after}>>,\n}}\n"
-        );
-        (format!("src/m{i}.rs"), text)
-    });
-    std::iter::once(("src/lib.rs".to_owned(), lib)).chain(modules).collect()
+/// `n` modules around two hubs: hub `a` holds every `p` product, each `p` hub `b`, hub `b` every `q` product and each
+/// `q` hub `a`. Every loop runs through both hubs, whose names come last, so each `p` module's search walks every `q`
+/// module, and its leaving breaks no other loop.
+fn hub_knot(n: usize) -> Vec<(String, String)> {
+    let half = n / 2 - 1;
+    let hub = |side: char| {
+        let fields: String =
+            (0..half).map(|i| format!("    pub {side}{i}: Option<Box<crate::{side}{i}::Product>>,\n")).collect();
+        format!("pub struct Hub {{\n{fields}}}\n")
+    };
+    let product = |hub: &str| format!("pub struct Product {{\n    pub hub: Option<Box<crate::{hub}::Hub>>,\n}}\n");
+    let lib: String = (0..half).map(|i| format!("pub mod p{i};\npub mod q{i};\n")).collect();
+    let mut files = vec![
+        ("src/lib.rs".to_owned(), format!("pub mod zz_a;\npub mod zz_b;\n{lib}")),
+        ("src/zz_a.rs".to_owned(), hub('p')),
+        ("src/zz_b.rs".to_owned(), hub('q')),
+    ];
+    for i in 0..half {
+        files.push((format!("src/p{i}.rs"), product("zz_b")));
+        files.push((format!("src/q{i}.rs"), product("zz_a")));
+    }
+    files
 }
 
 /// `n` modules in pairs whose products hold each other: `n / 2` cycles of two modules.

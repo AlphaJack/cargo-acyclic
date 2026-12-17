@@ -165,8 +165,8 @@ fn definitions(occurrences: &[Occurrence]) -> impl Iterator<Item = (&Occurrence,
 struct Scope<'o> {
     /// The definitions that are not modules.
     items: Outermost<&'o Occurrence>,
-    /// The types named outside any item, by name, with where they start, in that order.
-    types: BTreeMap<&'o str, Vec<((u64, u64), &'o Symbol)>>,
+    /// The types named outside any item, by name, in the order they start.
+    types: BTreeMap<&'o str, Vec<&'o Occurrence>>,
 }
 
 impl<'o> Scope<'o> {
@@ -177,11 +177,11 @@ impl<'o> Scope<'o> {
             if let Some(name) = o.symbol.type_name()
                 && scope.outermost(o.range).is_none()
             {
-                scope.types.entry(name).or_default().push((start(o.range), &o.symbol));
+                scope.types.entry(name).or_default().push(o);
             }
         }
         for named in scope.types.values_mut() {
-            named.sort_by_key(|(at, _)| *at);
+            named.sort_by_key(|o| start(o.range));
         }
         scope
     }
@@ -196,8 +196,8 @@ impl<'o> Scope<'o> {
     /// `use crate::shop::Order as ShopOrder;`.
     fn self_type(&self, method: &Occurrence) -> Option<&'o Symbol> {
         let named = self.types.get(method.symbol.inherent_self_type()?)?;
-        let before = named.partition_point(|(at, _)| *at < start(method.range));
-        named[..before].last().map(|(_, ty)| *ty)
+        let before = named.partition_point(|o| start(o.range) < start(method.range));
+        named[..before].last().map(|o| &o.symbol)
     }
 }
 

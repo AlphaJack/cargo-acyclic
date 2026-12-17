@@ -206,6 +206,7 @@ fn counted() -> Vec<Vec<Result<Report, String>>> {
             })
             .collect();
         let reports: Vec<(usize, Result<Report, String>)> = thread::scope(|scope| {
+            #[expect(clippy::needless_collect, reason = "every run starts before the first is joined")]
             let threads: Vec<_> =
                 going.iter().map(|&k| (k, scope.spawn(move || instructions(&SHAPES[k], n)))).collect();
             threads

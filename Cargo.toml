@@ -14,6 +14,9 @@ categories = ["development-tools::cargo-plugins", "command-line-utilities"]
 exclude = [".*", "tests", "clippy.toml", "deny.toml", "rustfmt.toml", "release-plz.toml", "dist-workspace.toml", "CONTRIBUTING.md"]
 
 [dependencies]
+# The report in color on a terminal, plain in a pipe or with NO_COLOR. clap already depends on both.
+anstream = "1"
+anstyle = "1"
 anyhow = "1"
 # The crates of the workspace and their targets. Also the target directory and `[workspace.metadata.acyclic]`.
 cargo_metadata = "0.23"

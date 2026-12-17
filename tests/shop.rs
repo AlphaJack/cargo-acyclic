@@ -56,3 +56,25 @@ allowed calls up that no function makes; remove them from the acyclic settings:
     );
     assert_eq!(out.status.code(), Some(1));
 }
+
+/// On a terminal, here forced as `CLICOLOR_FORCE` does, a kind of problem is bold red, the modules bold and the place
+/// dim.
+#[test]
+#[expect(clippy::disallowed_methods, reason = "the test runs the binary")]
+fn a_terminal_shows_problems_in_color() {
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-acyclic"))
+        .arg("acyclic")
+        .env("CLICOLOR_FORCE", "1")
+        .current_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("shop"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let lines: Vec<&str> = stderr.lines().take(2).collect();
+    assert_eq!(
+        lines,
+        [
+            "\x1b[1m\x1b[31mmodules that depend on each other:\x1b[0m",
+            "  \x1b[1mseed::customers\x1b[0m -> \x1b[1mseed::orders\x1b[0m \x1b[2m(seed/src/customers.rs:2, 1 use)\x1b[0m",
+        ]
+    );
+}

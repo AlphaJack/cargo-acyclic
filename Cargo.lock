@@ -71,6 +71,8 @@ dependencies = [
 name = "cargo-acyclic"
 version = "0.2.0"
 dependencies = [
+ "anstream",
+ "anstyle",
  "anyhow",
  "cargo_metadata",
  "clap",

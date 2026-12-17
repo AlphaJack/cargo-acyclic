@@ -70,7 +70,7 @@ pub(crate) fn index(root: &Path, target: &Path, settings: &str) -> Result<Vec<u8
         match receiver.recv_timeout(Duration::from_millis(500)) {
             Ok(out) => break out?,
             Err(RecvTimeoutError::Timeout) if terminal => {
-                eprint!("\r\x1b[2K{}", progress(start.elapsed().as_secs(), last))
+                eprint!("\r\x1b[2K{}", progress(start.elapsed().as_secs(), last));
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => bail!("lost rust-analyzer while it indexed"),

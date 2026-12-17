@@ -15,7 +15,7 @@ fn indexed(dir: &Path) -> SystemTime {
 #[expect(clippy::disallowed_methods, reason = "the test writes a crate")]
 fn a_changed_file_indexes_again() {
     let shop = Path::new(env!("CARGO_TARGET_TMPDIR")).join("reuse");
-    let _ = fs::remove_dir_all(&shop);
+    fs::remove_dir_all(&shop).ok();
     fs::create_dir_all(shop.join("src")).unwrap();
     fs::write(shop.join("Cargo.toml"), "[package]\nname = \"shop\"\nedition = \"2024\"\n\n[workspace]\n").unwrap();
     // As in a workspace that has been built: rust-analyzer would write it on the first run.

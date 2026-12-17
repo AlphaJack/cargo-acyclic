@@ -22,10 +22,7 @@ use std::{
 const SIZES: [usize; 3] = [32, 128, 512];
 /// The largest `k` in `cost ~ n^k` that a shape or a function may show. n log n fits under it. n^1.5 and n^2 do not.
 const MAX_EXPONENT: f64 = 1.3;
-/// The largest `k` for a shape made of one knot. Its shortest loop takes a search from each module of the knot: n^2
-/// for a ring, with the log of the maps on top. No known algorithm does better on a graph with few edges.
-const KNOT_EXPONENT: f64 = 2.2;
-/// A step this much steeper than a shape's limit stops it before its larger sizes.
+/// A step this much steeper than [`MAX_EXPONENT`] stops a shape before its larger sizes.
 const STOP_MARGIN: f64 = 0.5;
 /// The smallest share of the run, at the largest size, that a function must have to be judged. A function of a few
 /// hundred instructions can jump between sizes for reasons that do not grow with the input.
@@ -44,13 +41,11 @@ struct Shape {
     args: &'static [&'static str],
     /// 1 for a shape made of problems.
     exit: i32,
-    /// The largest `k` its cost and its functions may show.
-    limit: f64,
 }
 
 /// A shape checked without settings.
 const fn checked(name: &'static str, files: fn(usize) -> Vec<(String, String)>, exit: i32) -> Shape {
-    Shape { name, files, settings: |_| String::new(), args: &[], exit, limit: MAX_EXPONENT }
+    Shape { name, files, settings: |_| String::new(), args: &[], exit }
 }
 
 const SHAPES: [Shape; 9] = [
@@ -252,7 +247,7 @@ fn own(function: &str) -> bool {
 }
 
 /// Runs every shape at every size, a size at a time with its shapes side by side. A shape whose last step was steeper
-/// than its limit and [`STOP_MARGIN`] skips the larger sizes.
+/// than [`MAX_EXPONENT`] and [`STOP_MARGIN`] skips the larger sizes.
 fn counted() -> Vec<Vec<Result<Report, String>>> {
     let mut runs: Vec<Vec<Result<Report, String>>> = SHAPES.iter().map(|_| Vec::new()).collect();
     let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
@@ -261,7 +256,7 @@ fn counted() -> Vec<Vec<Result<Report, String>>> {
             .filter(|&k| {
                 let totals: Vec<Option<u64>> =
                     runs[k].iter().map_while(|r| r.as_ref().ok()).map(|r| Some(r.total)).collect();
-                totals.len() == runs[k].len() && steepest(&totals) <= SHAPES[k].limit + STOP_MARGIN
+                totals.len() == runs[k].len() && steepest(&totals) <= MAX_EXPONENT + STOP_MARGIN
             })
             .collect();
         // One run a core: each holds callgrind and a rust-analyzer, which together fill the memory of a small machine.
@@ -300,13 +295,13 @@ fn main() -> ExitCode {
         let result = match (error, stopped) {
             (Some(_), _) => "error",
             (None, true) => "stopped",
-            (None, false) if k > shape.limit => "FAIL",
+            (None, false) if k > MAX_EXPONENT => "FAIL",
             (None, false) => "ok",
         };
-        failed |= stopped || k > shape.limit;
+        failed |= stopped || k > MAX_EXPONENT;
         let last = reports.last().map_or(0, |r| r.total);
         let (k, limit, minstr) =
-            (format!("{k:.2}"), format!("{:.1}", shape.limit), format!("{:.1}", float(last) / 1e6));
+            (format!("{k:.2}"), format!("{:.1}", MAX_EXPONENT), format!("{:.1}", float(last) / 1e6));
         table += &row(&k, &limit, &minstr, result, shape.name);
         if let Some(why) = error {
             table += &format!("{why}\n");
@@ -319,7 +314,7 @@ fn main() -> ExitCode {
             }
             let counts: Vec<Option<u64>> = reports.iter().map(|r| r.functions.get(function).copied()).collect();
             let k = steepest(&counts);
-            if k > shape.limit {
+            if k > MAX_EXPONENT {
                 failed = true;
                 let (k, minstr) = (format!("{k:.2}"), format!("{:.1}", float(count) / 1e6));
                 table += &row(&k, &limit, &minstr, "FAIL", &format!("  {function}"));

@@ -12,7 +12,6 @@
 
 use std::{
     collections::BTreeMap,
-    fmt::Write as _,
     fs,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
@@ -58,12 +57,12 @@ const SHAPES: [Shape; 9] = [
     checked("one_file", one_file, 0),
     checked("many_modules", many_modules, 0),
     checked("many_targets", many_targets, 0),
-    Shape { limit: KNOT_EXPONENT, ..checked("module_knot", module_knot, 1) },
-    Shape { limit: KNOT_EXPONENT, ..checked("item_knot", item_knot, 1) },
+    checked("module_knot", module_knot, 1),
+    checked("item_knot", item_knot, 1),
     checked("upcalls", upcalls, 1),
     Shape { settings: layers, ..checked("layers", many_modules, 0) },
     Shape { args: &["mermaid"], ..checked("mermaid", many_modules, 0) },
-    Shape { args: &["mermaid"], limit: KNOT_EXPONENT, ..checked("mermaid_knot", module_knot, 1) },
+    Shape { args: &["mermaid"], ..checked("mermaid_knot", module_knot, 1) },
 ];
 
 /// Product `i`: a struct that holds `previous`, the path of another product, a method and the free function it calls.
@@ -286,11 +285,11 @@ fn counted() -> Vec<Vec<Result<Report, String>>> {
 
 fn main() -> ExitCode {
     let runs = counted();
-    let mut table = format!(
-        "k may be at most {MAX_EXPONENT}, {KNOT_EXPONENT} for a knot; stopped: a step was {STOP_MARGIN} steeper\n\n\
-         {:<13} {:<6} {:>9}  result\n",
-        "shape", "n^k", "Minstr"
-    );
+    // The name comes last: a function's is long.
+    let row = |k: &str, limit: &str, minstr: &str, result: &str, name: &str| {
+        format!("{k:>5} {limit:>5} {minstr:>9}  {result:<7}  {name}\n")
+    };
+    let mut table = row("n^k", "max", "Minstr", "result", "shape or its function");
     let mut failed = false;
     for (shape, runs) in SHAPES.iter().zip(&runs) {
         let reports: Vec<&Report> = runs.iter().map_while(|r| r.as_ref().ok()).collect();
@@ -306,9 +305,11 @@ fn main() -> ExitCode {
         };
         failed |= stopped || k > shape.limit;
         let last = reports.last().map_or(0, |r| r.total);
-        writeln!(table, "{:<13} {k:<6.2} {:>9.1}  {result}", shape.name, float(last) / 1e6).ok();
+        let (k, limit, minstr) =
+            (format!("{k:.2}"), format!("{:.1}", shape.limit), format!("{:.1}", float(last) / 1e6));
+        table += &row(&k, &limit, &minstr, result, shape.name);
         if let Some(why) = error {
-            writeln!(table, "  {why}").ok();
+            table += &format!("{why}\n");
         }
         let Some(largest) = reports.last() else { continue };
         for (function, &count) in &largest.functions {
@@ -320,13 +321,13 @@ fn main() -> ExitCode {
             let k = steepest(&counts);
             if k > shape.limit {
                 failed = true;
-                writeln!(table, "  {function}: n^{k:.2}, {:.1}% of the run", share * 100.0).ok();
+                let (k, minstr) = (format!("{k:.2}"), format!("{:.1}", float(count) / 1e6));
+                table += &row(&k, &limit, &minstr, "FAIL", &format!("  {function}"));
             }
         }
     }
     print!("{table}");
     if failed {
-        println!("cost grows faster than its shape allows: see the shapes and functions above");
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS

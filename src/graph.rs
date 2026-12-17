@@ -229,6 +229,8 @@ pub(crate) fn cycles(graph: &Graph) -> Vec<Vec<String>> {
         graph: &'g Graph,
         index: BTreeMap<&'g str, usize>,
         stack: Vec<&'g str>,
+        /// The nodes of `stack`.
+        stacked: BTreeSet<&'g str>,
         found: Vec<Vec<String>>,
     }
     impl<'g> Search<'g> {
@@ -236,17 +238,22 @@ pub(crate) fn cycles(graph: &Graph) -> Vec<Vec<String>> {
             let order = self.index.len();
             self.index.insert(node, order);
             self.stack.push(node);
+            self.stacked.insert(node);
             let mut low = order;
             for next in self.graph.get(node).into_iter().flat_map(BTreeMap::keys) {
                 low = low.min(match self.index.get(next.as_str()) {
                     None => self.visit(next),
-                    Some(&o) if self.stack.contains(&next.as_str()) => o,
+                    Some(&o) if self.stacked.contains(next.as_str()) => o,
                     Some(_) => low,
                 });
             }
             if low == order {
                 let at = self.stack.iter().rposition(|n| *n == node).unwrap_or_default();
-                let mut component: Vec<String> = self.stack.split_off(at).into_iter().map(str::to_owned).collect();
+                let popped = self.stack.split_off(at);
+                for n in &popped {
+                    self.stacked.remove(n);
+                }
+                let mut component: Vec<String> = popped.into_iter().map(str::to_owned).collect();
                 if component.len() > 1 {
                     component.sort_unstable();
                     self.found.push(component);
@@ -255,7 +262,8 @@ pub(crate) fn cycles(graph: &Graph) -> Vec<Vec<String>> {
             low
         }
     }
-    let mut search = Search { graph, index: BTreeMap::new(), stack: Vec::new(), found: Vec::new() };
+    let mut search =
+        Search { graph, index: BTreeMap::new(), stack: Vec::new(), stacked: BTreeSet::new(), found: Vec::new() };
     for node in graph.keys() {
         if !search.index.contains_key(node.as_str()) {
             search.visit(node);
@@ -267,9 +275,22 @@ pub(crate) fn cycles(graph: &Graph) -> Vec<Vec<String>> {
 /// The shortest cycle among the nodes of `component`, as its nodes in order: the first one breadth-first search finds,
 /// so the same graph always gives the same cycle.
 pub(crate) fn shortest_cycle<'g>(graph: &'g Graph, component: &[String]) -> Vec<&'g str> {
-    let inside: BTreeSet<&str> = component.iter().map(String::as_str).collect();
+    let mut inside: BTreeSet<&str> = component.iter().map(String::as_str).collect();
+    let uses = |node: &'g str| graph[node].keys().map(String::as_str);
+    // Each node's users, and how many nodes inside it uses and is used by.
+    let (mut users, mut degrees) = (BTreeMap::<&str, Vec<&str>>::new(), BTreeMap::<&str, (usize, usize)>::new());
+    for from in graph.keys().map(String::as_str).filter(|n| inside.contains(n)) {
+        for to in uses(from).filter(|n| inside.contains(n)) {
+            users.entry(to).or_default().push(from);
+            degrees.entry(from).or_default().0 += 1;
+            degrees.entry(to).or_default().1 += 1;
+        }
+    }
     let mut best: Option<Vec<&str>> = None;
-    for first in graph.keys().map(String::as_str).filter(|n| inside.contains(n)) {
+    for first in graph.keys().map(String::as_str) {
+        if !inside.contains(first) {
+            continue;
+        }
         // A loop no shorter than the best one found is of no use: the search stops at its length.
         let limit = best.as_ref().map_or(usize::MAX, Vec::len);
         let (mut parents, mut queue) = (BTreeMap::<&str, &str>::new(), VecDeque::from([(first, 1)]));
@@ -278,7 +299,7 @@ pub(crate) fn shortest_cycle<'g>(graph: &'g Graph, component: &[String]) -> Vec<
             if length >= limit {
                 break None;
             }
-            for next in graph[node].keys().map(String::as_str).filter(|n| inside.contains(n)) {
+            for next in uses(node).filter(|n| inside.contains(n)) {
                 if next == first {
                     break 'search Some(node);
                 }
@@ -288,14 +309,37 @@ pub(crate) fn shortest_cycle<'g>(graph: &'g Graph, component: &[String]) -> Vec<
                 }
             }
         };
-        let Some(last) = found else { continue };
-        let mut cycle: Vec<&str> = std::iter::successors(Some(last), |n| parents.get(n).copied()).collect();
-        cycle.reverse();
-        let two = cycle.len() == 2;
-        best = Some(cycle);
-        // No loop between two nodes or more is shorter.
-        if two {
-            break;
+        if let Some(last) = found {
+            let mut cycle: Vec<&str> = std::iter::successors(Some(last), |n| parents.get(n).copied()).collect();
+            cycle.reverse();
+            let two = cycle.len() == 2;
+            best = Some(cycle);
+            // No loop between two nodes or more is shorter.
+            if two {
+                break;
+            }
+        }
+        // The search covered every loop through `first`, so it leaves, and with it each node that no longer uses a
+        // node inside or is used by none: no loop goes through those. A ring is then one search, not one a node.
+        let mut leaving = vec![first];
+        while let Some(node) = leaving.pop() {
+            if !inside.remove(node) {
+                continue;
+            }
+            for to in uses(node).filter(|n| inside.contains(n)) {
+                let degree = degrees.entry(to).or_default();
+                degree.1 -= 1;
+                if degree.1 == 0 {
+                    leaving.push(to);
+                }
+            }
+            for &from in users.get(node).into_iter().flatten().filter(|n| inside.contains(*n)) {
+                let degree = degrees.entry(from).or_default();
+                degree.0 -= 1;
+                if degree.0 == 0 {
+                    leaving.push(from);
+                }
+            }
         }
     }
     best.unwrap_or_default()

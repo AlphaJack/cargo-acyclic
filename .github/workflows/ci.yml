@@ -24,10 +24,14 @@ env:
   RUSTC_WRAPPER: ${{ vars.CI_USE_SCCACHE == 'true' && 'sccache' || '' }}
 
 jobs:
-  fmt:
+  # The checks that build nothing, on one runner: formatting, dependencies and these workflows.
+  policy:
     runs-on: ubuntu-latest
+    # cargo-deny runs in its own container. That container has no sccache.
     env:
       RUSTC_WRAPPER: ""
+      ACTIONLINT: v1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,6 +44,21 @@ jobs:
           components: rustfmt
       - name: Check formatting
         run: cargo fmt --all --check
+      - name: Run cargo-deny
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+      - name: Install zizmor
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: zizmor
+      - name: Install actionlint
+        run: |
+          curl -fsSLo actionlint.tgz "https://github.com/rhysd/actionlint/releases/download/$ACTIONLINT/actionlint_${ACTIONLINT#v}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  actionlint.tgz" | sha256sum -c
+          tar xzf actionlint.tgz actionlint
+      - name: Run actionlint and zizmor
+        run: |
+          ./actionlint
+          zizmor --offline .
 
   clippy:
     runs-on: ubuntu-latest
@@ -131,44 +150,3 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: cargo nextest run --locked
-
-  deny:
-    runs-on: ubuntu-latest
-    # The action runs in its own container. That container has no sccache.
-    env:
-      RUSTC_WRAPPER: ""
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Run cargo-deny
-        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
-
-  workflows:
-    runs-on: ubuntu-latest
-    env:
-      ACTIONLINT: v1.7.12
-      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-    steps:
-
-      - name: Check out code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install zizmor
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: zizmor
-
-      - name: Install actionlint
-        run: |
-          curl -fsSLo actionlint.tgz "https://github.com/rhysd/actionlint/releases/download/$ACTIONLINT/actionlint_${ACTIONLINT#v}_linux_amd64.tar.gz"
-          echo "$ACTIONLINT_SHA256  actionlint.tgz" | sha256sum -c
-          tar xzf actionlint.tgz actionlint
-
-      - name: Run actionlint and zizmor
-        run: |
-          ./actionlint
-          zizmor --offline .

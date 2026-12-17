@@ -79,9 +79,12 @@ impl Symbol {
         self.inherent_self_type().is_some() && self.0.last().is_some_and(|d| d.kind == Kind::Method)
     }
 
-    /// The type of that name: `engine/Engine#` for `Engine` in `engine`.
-    pub(crate) fn is_type_named(&self, name: &str) -> bool {
-        matches!(&self.0[self.modules().len()..], [Descriptor { name: n, kind: Kind::Type }] if n == name)
+    /// The name of a type, without its modules: `Engine` of `engine/Engine#`.
+    pub(crate) fn type_name(&self) -> Option<&str> {
+        match &self.0[self.modules().len()..] {
+            [Descriptor { name, kind: Kind::Type }] => Some(name),
+            _ => None,
+        }
     }
 }
 
@@ -195,7 +198,8 @@ mod tests {
         assert!(symbol("shop/checkout().").is_free_function());
         assert!(symbol("shop/checkout(+1).").is_free_function());
         assert!(!symbol("shop/Order#total().").is_free_function());
-        assert!(symbol("shop/Order#").is_type_named("Order"));
+        assert_eq!(symbol("shop/Order#").type_name(), Some("Order"));
+        assert_eq!(symbol("shop/Order#id.").type_name(), None);
         assert_eq!(symbol("shop/Order#id.").to_string(), "shop::Order::id");
         assert_eq!(symbol("shop/receipt!").to_string(), "shop::receipt");
         assert_eq!(Symbol::parse("shop/Order"), None);

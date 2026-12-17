@@ -8,7 +8,7 @@ use syn::{
     visit::{self, Visit},
 };
 
-use super::scip::{Occurrence, Place, Range, contains};
+use super::scip::{Occurrence, Outermost, Place, Range};
 
 /// Marks what function bodies, signatures and pointers name and what `extern` blocks declare. rust-analyzer may index
 /// two declarations of the same C function as one item at the crate's root, which would look like a call up to it.
@@ -22,20 +22,23 @@ pub(crate) fn mark(occurrences: &mut [Occurrence], source: &str) -> Result<()> {
         foreign: Vec::new(),
     };
     blocks.visit_file(&syn::parse_file(source)?);
+    let outermost = |ranges: Vec<Range>| Outermost::new(ranges.into_iter().map(|r| (r, ())).collect());
+    let (bodies, signatures) = (outermost(blocks.bodies), outermost(blocks.signatures));
+    let (pointers, fields, foreign) = (outermost(blocks.pointers), outermost(blocks.fields), outermost(blocks.foreign));
     for o in occurrences {
-        let within = |ranges: &[Range]| ranges.iter().any(|r| contains(*r, o.range));
-        o.place = if within(&blocks.bodies) {
+        let within = |ranges: &Outermost<()>| ranges.around(o.range).is_some();
+        o.place = if within(&bodies) {
             Place::Body
-        } else if within(&blocks.signatures) {
+        } else if within(&signatures) {
             Place::Signature
-        } else if within(&blocks.pointers) {
+        } else if within(&pointers) {
             Place::Pointer
-        } else if within(&blocks.fields) {
+        } else if within(&fields) {
             Place::Field
         } else {
             Place::Outside
         };
-        o.foreign = o.definition && blocks.foreign.iter().any(|b| contains(*b, o.range));
+        o.foreign = o.definition && within(&foreign);
     }
     Ok(())
 }

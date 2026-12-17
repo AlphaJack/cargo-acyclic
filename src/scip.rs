@@ -1,5 +1,7 @@
 //! Reads the occurrences of a [SCIP](https://github.com/sourcegraph/scip) index, which is Protocol Buffers.
 
+use std::cmp::Reverse;
+
 use super::symbol::Symbol;
 
 /// Start line, start column, end line, end column.
@@ -48,6 +50,30 @@ pub(crate) const fn end(r: Range) -> (u64, u64) {
 
 pub(crate) fn contains(outer: Range, inner: Range) -> bool {
     start(outer) <= start(inner) && end(inner) <= end(outer)
+}
+
+/// The ranges that no other contains, each with what it carries, by where they start: each starts and ends after the
+/// one before. Any range that contains a place lies inside one of them, which then contains the place too.
+pub(crate) struct Outermost<T>(Vec<(Range, T)>);
+
+impl<T> Outermost<T> {
+    /// Of equal ranges, the first stays.
+    pub(crate) fn new(mut ranges: Vec<(Range, T)>) -> Self {
+        ranges.sort_by_key(|(r, _)| (start(*r), Reverse(end(*r))));
+        let mut outermost: Vec<(Range, T)> = Vec::new();
+        for (range, value) in ranges {
+            if !outermost.last().is_some_and(|(last, _)| contains(*last, range)) {
+                outermost.push((range, value));
+            }
+        }
+        Self(outermost)
+    }
+
+    /// What the outermost range around `range` carries: of those around it, the one that starts first.
+    pub(crate) fn around(&self, range: Range) -> Option<&T> {
+        let first = self.0.partition_point(|(r, _)| end(*r) < end(range));
+        self.0.get(first).filter(|(r, _)| contains(*r, range)).map(|(_, value)| value)
+    }
 }
 
 /// A file of the index.

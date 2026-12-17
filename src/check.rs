@@ -1,7 +1,7 @@
 //! The check: the workspace from `cargo metadata`, its index from rust-analyzer, and what it finds.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -168,16 +168,15 @@ pub(crate) fn check(mode: &Mode<'_>) -> Result<bool> {
         );
     }
     let defined: Vec<BTreeSet<&str>> = sources.iter().map(|s| definitions(s)).collect();
+    let mut packages: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for (krate, symbols) in crates.iter().zip(&defined) {
+        packages.entry(krate.package.as_str()).or_default().extend(symbols);
+    }
     let mut found = Found::default();
     for (k, krate) in crates.iter().enumerate() {
         // The package's other targets share its symbols: what only they define is theirs, as a dependency's is.
-        let siblings = (0..crates.len()).filter(|&j| j != k && crates[j].package == krate.package);
-        let elsewhere: BTreeSet<String> = siblings
-            .flat_map(|j| defined[j].iter().copied())
-            .filter(|s| !defined[k].contains(s))
-            .map(str::to_owned)
-            .collect();
-        let documents = local(&root, krate, sources[k].clone(), &elsewhere)?;
+        let elsewhere = |s: &str| packages[krate.package.as_str()].contains(s) && !defined[k].contains(s);
+        let documents = local(&root, krate, sources[k].clone(), elsewhere)?;
         found.add(graphs(&krate.name, &documents), &config.allow);
     }
     found.settle(&config);
@@ -262,13 +261,13 @@ fn crates(metadata: &Metadata) -> Vec<Crate> {
     crates
 }
 
-/// A crate's files with only its own symbols, parsed, and what the source text tells. A symbol in `elsewhere` is
+/// A crate's files with only its own symbols, parsed, and what the source text tells. A symbol `elsewhere` accepts is
 /// another target's.
 fn local(
     root: &Path,
     krate: &Crate,
     documents: Vec<Document<String>>,
-    elsewhere: &BTreeSet<String>,
+    elsewhere: impl Fn(&str) -> bool,
 ) -> Result<Vec<Document>> {
     // `rust-analyzer cargo cargo-apy 0.1.0 spec/schema/Schema#`.
     let prefix = format!("rust-analyzer cargo {} ", krate.package);
@@ -277,7 +276,7 @@ fn local(
     for Document { path, occurrences } in documents {
         let mut own = Vec::new();
         for o in occurrences {
-            if elsewhere.contains(&o.symbol) {
+            if elsewhere(&o.symbol) {
                 continue;
             }
             let Some(text) = local(&o.symbol) else { continue };

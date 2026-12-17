@@ -7,7 +7,7 @@ use std::{
 };
 
 use super::{
-    scip::{Document, Occurrence, Place, Range, contains, end, start},
+    scip::{Document, Occurrence, Outermost, Place, Range, contains, end, start},
     symbol::Symbol,
 };
 
@@ -86,12 +86,10 @@ pub(crate) fn graphs(name: &str, documents: &[Document]) -> Graphs {
     // own, which may be in another module than its type.
     let mut owners = BTreeMap::new();
     for Document { occurrences, .. } in documents {
+        let scope = Scope::new(occurrences);
         for (definition, range) in definitions(occurrences) {
-            let outermost = definitions(occurrences)
-                .filter(|(d, r)| !d.symbol.is_module() && contains(*r, range))
-                .min_by_key(|(_, r)| (start(*r), Reverse(end(*r))));
-            if let Some((item, _)) = outermost {
-                let owner = self_type(item, occurrences).unwrap_or(&item.symbol);
+            if let Some(item) = scope.outermost(range) {
+                let owner = scope.self_type(item).unwrap_or(&item.symbol);
                 owners.insert(&definition.symbol, owner);
             }
         }
@@ -111,12 +109,8 @@ pub(crate) fn graphs(name: &str, documents: &[Document]) -> Graphs {
         upcalls: BTreeSet::new(),
     };
     for Document { path, occurrences } in documents {
-        for used in occurrences.iter().filter(|o| !o.definition) {
-            // What items name, not `use` declarations: those of test modules are indexed too.
-            let within = definitions(occurrences)
-                .filter(|(_, r)| contains(*r, used.range))
-                .max_by_key(|(_, r)| (start(*r), Reverse(end(*r))));
-            let Some((within, _)) = within else { continue };
+        // What items name, not `use` declarations: those of test modules are indexed too.
+        for (used, within) in uses(occurrences) {
             let (Some(from), Some(to)) = (owners.get(&within.symbol), owners.get(&used.symbol)) else {
                 continue;
             };
@@ -167,18 +161,66 @@ fn definitions(occurrences: &[Occurrence]) -> impl Iterator<Item = (&Occurrence,
     occurrences.iter().filter(|o| o.definition).filter_map(|o| Some((o, o.enclosing?)))
 }
 
-/// The self type of a method in an inherent `impl` block: the last type of that name named before the method outside
-/// any item, which is the one in the `impl` line. Another type of that name may be named earlier, as in
-/// `use crate::shop::Order as ShopOrder;`.
-fn self_type<'o>(method: &Occurrence, occurrences: &'o [Occurrence]) -> Option<&'o Symbol> {
-    let ty = method.symbol.inherent_self_type()?;
-    let items: Vec<Range> = definitions(occurrences).filter(|(d, _)| !d.symbol.is_module()).map(|(_, r)| r).collect();
-    occurrences
-        .iter()
-        .filter(|o| start(o.range) < start(method.range) && !items.iter().any(|r| contains(*r, o.range)))
-        .filter(|o| o.symbol.is_type_named(ty))
-        .max_by_key(|o| start(o.range))
-        .map(|o| &o.symbol)
+/// Where the items of a document are, to find the one around a place without a scan of them all.
+struct Scope<'o> {
+    /// The definitions that are not modules.
+    items: Outermost<&'o Occurrence>,
+    /// The types named outside any item, by name, with where they start, in that order.
+    types: BTreeMap<&'o str, Vec<((u64, u64), &'o Symbol)>>,
+}
+
+impl<'o> Scope<'o> {
+    fn new(occurrences: &'o [Occurrence]) -> Self {
+        let items = definitions(occurrences).filter(|(d, _)| !d.symbol.is_module()).map(|(d, r)| (r, d)).collect();
+        let mut scope = Self { items: Outermost::new(items), types: BTreeMap::new() };
+        for o in occurrences {
+            if let Some(name) = o.symbol.type_name()
+                && scope.outermost(o.range).is_none()
+            {
+                scope.types.entry(name).or_default().push((start(o.range), &o.symbol));
+            }
+        }
+        for named in scope.types.values_mut() {
+            named.sort_by_key(|(at, _)| *at);
+        }
+        scope
+    }
+
+    /// The outermost item around `range`, which may be its own.
+    fn outermost(&self, range: Range) -> Option<&'o Occurrence> {
+        self.items.around(range).copied()
+    }
+
+    /// The self type of a method in an inherent `impl` block: the last type of that name named before the method
+    /// outside any item, which is the one in the `impl` line. Another type of that name may be named earlier, as in
+    /// `use crate::shop::Order as ShopOrder;`.
+    fn self_type(&self, method: &Occurrence) -> Option<&'o Symbol> {
+        let named = self.types.get(method.symbol.inherent_self_type()?)?;
+        let before = named.partition_point(|(at, _)| *at < start(method.range));
+        named[..before].last().map(|(_, ty)| *ty)
+    }
+}
+
+/// Each occurrence that is no definition, with the innermost definition around it, by where they start. Uses do not
+/// overlap, as each is a name in the source: a definition that ends before one use ends before every later one.
+fn uses(occurrences: &[Occurrence]) -> Vec<(&Occurrence, &Occurrence)> {
+    let mut ranges: Vec<(&Occurrence, Range)> = definitions(occurrences).collect();
+    ranges.sort_by_key(|(_, r)| (start(*r), Reverse(end(*r))));
+    let mut used: Vec<&Occurrence> = occurrences.iter().filter(|o| !o.definition).collect();
+    used.sort_by_key(|o| start(o.range));
+    let (mut next, mut open, mut found) = (ranges.into_iter().peekable(), Vec::new(), Vec::new());
+    for occurrence in used {
+        while let Some(definition) = next.next_if(|(_, r)| start(*r) <= start(occurrence.range)) {
+            open.push(definition);
+        }
+        while open.last().is_some_and(|(_, r)| !contains(*r, occurrence.range)) {
+            open.pop();
+        }
+        if let Some((within, _)) = open.last() {
+            found.push((occurrence, *within));
+        }
+    }
+    found
 }
 
 /// The strongly connected components of `graph` with more than one node (Tarjan's algorithm).
@@ -302,6 +344,7 @@ mod tests {
             occurrence([2, 5, 2, 10], "shop/Order#", false, None),
             occurrence([3, 7, 3, 12], "shop/impl#[Order]total().", true, Some([3, 4, 3, 22])),
         ];
-        assert_eq!(self_type(&occurrences[3], &occurrences).map(ToString::to_string).as_deref(), Some("shop::Order"));
+        let ty = Scope::new(&occurrences).self_type(&occurrences[3]).map(ToString::to_string);
+        assert_eq!(ty.as_deref(), Some("shop::Order"));
     }
 }

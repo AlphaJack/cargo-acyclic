@@ -101,8 +101,16 @@ codegen-units = 1
 strip = true
 opt-level = "s"
 
+# The scaling bench names the functions whose cost grows: callgrind needs their symbols.
+[profile.bench]
+strip = false
+
 [profile.dist]
 inherits = "release"
+
+[[bench]]
+name = "scaling"
+harness = false
 
 [package.metadata.binstall]
 pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }{ archive-suffix }"

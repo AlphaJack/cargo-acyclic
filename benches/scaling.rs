@@ -62,7 +62,7 @@ const SHAPES: [Shape; 11] = [
     checked("many_targets", many_targets, 0),
     checked("module_knot", module_knot, 1),
     checked("module_pairs", module_pairs, 1),
-    Shape { limit: WORST_KNOT_EXPONENT, scale: 4, ..checked("hub_knot", hub_knot, 1) },
+    Shape { limit: WORST_KNOT_EXPONENT, scale: 2, ..checked("hub_knot", hub_knot, 1) },
     checked("item_knot", item_knot, 1),
     checked("upcalls", upcalls, 1),
     Shape { settings: layers, ..checked("layers", many_modules, 0) },

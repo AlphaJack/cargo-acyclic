@@ -65,7 +65,7 @@ body = """
 commit_parsers = [
     { message = "^feat", group = "added" },
     { message = "^fix", group = "fixed" },
-    { message = "^perf", group = "performance" },
+    { message = "^perf", group = "optimized" },
     # Users do not see other types unless they break something.
     { message = "^[a-z]+(\\([^)]*\\))?!:", group = "changed" },
     { message = ".*", skip = true },
